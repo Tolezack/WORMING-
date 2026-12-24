@@ -36,11 +36,9 @@ func set_motion(amount: float) -> void:
 
 
 func set_visual_layer(layer: int) -> void:
-	visual_layer = clampi(layer, 1, 20)
+	visual_layer = clampi(layer, 1, 19)
 	if body_mesh_instance != null:
 		body_mesh_instance.layers = 1 << (visual_layer - 1)
-	for mesh_node in find_children("*", "MeshInstance3D", true, false):
-		(mesh_node as MeshInstance3D).layers = 1 << (visual_layer - 1)
 
 
 func _build_spine() -> void:
@@ -217,6 +215,8 @@ func _sphere(radius: float, material: Material) -> MeshInstance3D:
 	mesh.rings = 10
 	result.mesh = mesh
 	result.material_override = material
-	result.layers = 1 << (visual_layer - 1)
+	# Face details live one layer above the body, allowing the first-person
+	# camera to render the worm body without showing eyes inside the camera.
+	result.layers = 1 << visual_layer
 	result.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return result
