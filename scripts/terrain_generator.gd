@@ -290,7 +290,7 @@ func _store_dig_for_chunk(key: Vector2i, sphere: Vector4) -> void:
 		var distance := old_center.distance_to(new_center)
 		if distance < minf(old.w, sphere.w) * 0.65:
 			var merged_center := old_center.lerp(new_center, 0.5)
-			var merged_radius := clampf(maxf(old.w, sphere.w, distance * 0.5 + minf(old.w, sphere.w) * 0.8), 1.25, 6.5)
+			var merged_radius := clampf(maxf(maxf(old.w, sphere.w), distance * 0.5 + minf(old.w, sphere.w) * 0.8), 1.25, 6.5)
 			local_spheres[index] = Vector4(merged_center.x, merged_center.y, merged_center.z, merged_radius)
 			removed_by_chunk[key] = local_spheres
 			return
