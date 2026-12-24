@@ -2,11 +2,11 @@ extends RefCounted
 ## Original TF2-inspired chunky weapon silhouettes, built from low-poly meshes.
 ## Materials are wood, blued steel, brass and olive enamel; no pink toy assets.
 
-const STEEL := Color(0.105, 0.125, 0.145)
-const STEEL_EDGE := Color(0.27, 0.30, 0.31)
-const WOOD := Color(0.31, 0.17, 0.085)
-const WOOD_LIGHT := Color(0.49, 0.30, 0.13)
-const BRASS := Color(0.72, 0.50, 0.20)
+const STEEL := Color(0.16, 0.18, 0.20)
+const STEEL_EDGE := Color(0.38, 0.41, 0.42)
+const WOOD := Color(0.39, 0.23, 0.12)
+const WOOD_LIGHT := Color(0.58, 0.39, 0.19)
+const BRASS := Color(0.82, 0.62, 0.27)
 const OLIVE := Color(0.23, 0.29, 0.16)
 const RUBBER := Color(0.045, 0.052, 0.055)
 

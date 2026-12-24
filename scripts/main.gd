@@ -65,12 +65,12 @@ func _setup_cavern_environment() -> void:
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color(0.035, 0.035, 0.04)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.42, 0.40, 0.36)
-	environment.ambient_light_energy = 0.75
+	environment.ambient_light_color = Color(0.68, 0.64, 0.57)
+	environment.ambient_light_energy = 1.35
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.12, 0.115, 0.105)
-	environment.fog_density = 0.006
+	environment.fog_density = 0.002
 	environment_node.environment = environment
 	add_child(environment_node)
 
@@ -78,18 +78,34 @@ func _setup_cavern_environment() -> void:
 	cavern_light.name = "SoftCavernGlow"
 	cavern_light.position = Vector3(0.0, -8.0, 0.0)
 	cavern_light.light_color = Color(1.0, 0.76, 0.52)
-	cavern_light.light_energy = 2.2
-	cavern_light.omni_range = 38.0
-	cavern_light.shadow_enabled = true
+	cavern_light.light_energy = 4.8
+	cavern_light.omni_range = 48.0
+	cavern_light.shadow_enabled = false
 	add_child(cavern_light)
 
 	var fill_light := OmniLight3D.new()
 	fill_light.name = "CoolCavernFill"
-	fill_light.position = Vector3(-10.0, -3.0, -10.0)
+	fill_light.position = Vector3(-10.0, -5.0, -10.0)
 	fill_light.light_color = Color(0.42, 0.64, 0.78)
-	fill_light.light_energy = 0.85
-	fill_light.omni_range = 24.0
+	fill_light.light_energy = 2.0
+	fill_light.omni_range = 34.0
 	add_child(fill_light)
+
+	var warm_fill := OmniLight3D.new()
+	warm_fill.name = "WarmCavernBounce"
+	warm_fill.position = Vector3(10.0, -8.5, 8.0)
+	warm_fill.light_color = Color(1.0, 0.61, 0.34)
+	warm_fill.light_energy = 2.7
+	warm_fill.omni_range = 26.0
+	add_child(warm_fill)
+
+	var ceiling_fill := OmniLight3D.new()
+	ceiling_fill.name = "CeilingCavernBounce"
+	ceiling_fill.position = Vector3(0.0, -3.5, 2.0)
+	ceiling_fill.light_color = Color(0.62, 0.73, 0.82)
+	ceiling_fill.light_energy = 1.8
+	ceiling_fill.omni_range = 30.0
+	add_child(ceiling_fill)
 
 
 func _build_world() -> void:
