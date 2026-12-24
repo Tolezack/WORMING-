@@ -11,6 +11,9 @@ const ORIGIN := Vector3(-80.0, -36.0, -80.0)
 const CHUNK_WORLD_SIZE := float(CELLS_PER_CHUNK) * STEP
 const LOAD_RADIUS := 2
 const UNLOAD_RADIUS := 3
+const SPAWN_SAFE_CENTER := Vector2(6.0, 6.0)
+const SPAWN_SAFE_RADIUS := 16.0
+const CAVE_START_DEPTH := 9.0
 
 const TERRAIN_CHUNK_SCRIPT = preload("res://scripts/terrain_chunk.gd")
 const CORNERS := [
@@ -142,17 +145,26 @@ func _density_at(point: Vector3) -> float:
 	var density: float = surface_y - point.y
 	var cover_depth: float = surface_y - point.y
 
-	# Caves begin well below the surface and stop above a solid bottom layer.
-	# Two independent 3D fields intersect to make winding tubes; a third field
-	# expands selected areas into larger caverns.
-	if cover_depth > 6.5 and point.y > ORIGIN.y + 4.0:
+	# Keep a large, fully solid starting area around the spawn point.
+	# Caves only begin deep underground and are carved as connected tubes.
+	var spawn_distance := Vector2(
+		point.x - SPAWN_SAFE_CENTER.x,
+		point.z - SPAWN_SAFE_CENTER.y
+	).length()
+	if (
+		cover_depth > CAVE_START_DEPTH
+		and point.y > ORIGIN.y + 4.0
+		and spawn_distance > SPAWN_SAFE_RADIUS
+	):
 		var tunnel_a: float = cave_tunnel_noise.get_noise_3d(point.x, point.y, point.z)
 		var tunnel_b: float = cave_cross_noise.get_noise_3d(point.x, point.y, point.z)
 		var chamber_value: float = cave_chamber_noise.get_noise_3d(point.x, point.y, point.z)
 
-		var tube_field: float = maxf(absf(tunnel_a) - 0.105, absf(tunnel_b) - 0.105) * 10.0
-		var chamber_field: float = (0.56 - chamber_value) * 11.0
-		var cave_field: float = minf(tube_field, chamber_field)
+		# Chamber noise widens existing tunnel paths; it no longer creates
+		# isolated air pockets disconnected from the cave network.
+		var chamber_strength := clampf((chamber_value - 0.05) / 0.80, 0.0, 1.0)
+		var tunnel_width := lerpf(0.12, 0.19, chamber_strength)
+		var cave_field: float = (maxf(absf(tunnel_a), absf(tunnel_b)) - tunnel_width) * 10.0
 		density = minf(density, cave_field)
 
 	# Digging is a separate local subtraction and never changes the solid
@@ -188,6 +200,13 @@ func dig(world_position: Vector3, radius: float = 2.6) -> void:
 			)
 			if nearest.distance_to(world_position) <= safe_radius + STEP:
 				_build_chunk(x, z)
+
+
+func _surface_intersects_dig(world_x: float, world_z: float, surface_y: float, removed: Vector4) -> bool:
+	var dx := world_x - removed.x
+	var dy := surface_y - removed.y
+	var dz := world_z - removed.z
+	return dx * dx + dy * dy + dz * dz <= removed.w * removed.w
 
 
 func _build_chunk(chunk_x: int, chunk_z: int) -> void:
@@ -305,11 +324,7 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 			var surface_height: float = get_surface_height(world_x, world_z)
 			var is_dug := false
 			for removed in removed_spheres:
-				var horizontal_distance := Vector2(
-					world_x - removed.x,
-					world_z - removed.z
-				).length()
-				if horizontal_distance < removed.w:
+				if _surface_intersects_dig(world_x, world_z, surface_height, removed):
 					is_dug = true
 					break
 			if is_dug:
@@ -403,22 +418,25 @@ func _emit_triangle(
 	normals: PackedVector3Array,
 	colors: PackedColorArray
 ) -> void:
-	var normal := (b - a).cross(c - a)
-	if normal.length_squared() < 0.000001:
+	var geometric_normal := (b - a).cross(c - a)
+	if geometric_normal.length_squared() < 0.000001:
 		return
-	if normal.dot(outward_direction) < 0.0:
+
+	# Godot's front-facing triangle order is clockwise. The geometric cross
+	# product therefore points opposite to the visible-side normal.
+	if geometric_normal.dot(outward_direction) > 0.0:
 		var swap_point := b
 		b = c
 		c = swap_point
-		normal = -normal
-	normal = normal.normalized()
+		geometric_normal = -geometric_normal
 
+	var outward_normal := -geometric_normal.normalized()
 	vertices.append(a - chunk_origin)
 	vertices.append(b - chunk_origin)
 	vertices.append(c - chunk_origin)
-	normals.append(normal)
-	normals.append(normal)
-	normals.append(normal)
+	normals.append(outward_normal)
+	normals.append(outward_normal)
+	normals.append(outward_normal)
 	colors.append(_surface_color(a))
 	colors.append(_surface_color(b))
 	colors.append(_surface_color(c))
