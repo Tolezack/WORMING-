@@ -27,8 +27,8 @@ func _ready() -> void:
 	add_child(collision)
 
 	rig = WORM_RIG.new()
-	rig.body_color = Color(0.84, 0.34, 0.18)
-	rig.visual_layer = 1
+	rig.set("body_color", Color(0.84, 0.34, 0.18))
+	rig.set("visual_layer", 1)
 	rig.position = Vector3(0.0, 0.05, 0.0)
 	add_child(rig)
 
