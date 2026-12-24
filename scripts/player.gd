@@ -36,10 +36,19 @@ var camera: Camera3D
 var weapon_anchor: Node3D
 var weapon_node: Node3D
 var rig: Node3D
+var body_collision: CollisionShape3D
+var terrain_generator: Node3D
+var last_safe_position := Vector3.ZERO
+
+
+func set_terrain_generator(generator: Node3D) -> void:
+	terrain_generator = generator
 
 
 func _ready() -> void:
 	name = "PlayerWorm"
+	add_to_group("terrain_players")
+	last_safe_position = spawn_position
 	collision_layer = 1
 	collision_mask = 1
 	floor_snap_length = 0.45
@@ -52,6 +61,7 @@ func _ready() -> void:
 	var collision := CollisionShape3D.new()
 	collision.shape = capsule
 	collision.position.y = 0.54
+	body_collision = collision
 	add_child(collision)
 
 	rig = WORM_RIG.new()
@@ -126,12 +136,116 @@ func _physics_process(delta: float) -> void:
 			velocity.y = JUMP_VELOCITY
 
 	move_and_slide()
+	if is_on_floor():
+		last_safe_position = global_position
 	rig.call("set_motion", Vector2(velocity.x, velocity.z).length() / SPEED)
 
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_try_fire()
 	if Input.is_action_pressed("dig") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_try_dig()
+
+
+func recover_from_terrain_edit() -> void:
+	if not is_inside_tree() or is_dead:
+		return
+	call_deferred("_recover_from_terrain_overlap")
+
+
+func _recover_from_terrain_overlap() -> void:
+	# Wait until the deferred chunk rebuild has reached the physics server.
+	await get_tree().physics_frame
+	if not is_inside_tree() or is_dead or body_collision == null:
+		return
+	if is_capsule_position_clear(global_position):
+		return
+
+	var original_position := global_position
+
+	# First try to escape a newly formed ceiling or floor by moving upward.
+	for step in range(1, 15):
+		var candidate := original_position + Vector3.UP * (float(step) * 0.25)
+		if is_capsule_position_clear(candidate):
+			_apply_recovery_position(candidate)
+			return
+
+	# If the player is enclosed by a broken wall, search nearby free space.
+	var directions := [
+		Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN,
+		Vector2(1.0, 1.0).normalized(), Vector2(1.0, -1.0).normalized(),
+		Vector2(-1.0, 1.0).normalized(), Vector2(-1.0, -1.0).normalized()
+	]
+	for lift in [0.25, 0.75, 1.25, 1.75]:
+		for radius in [0.6, 1.2, 1.8, 2.4, 3.0]:
+			for direction in directions:
+				var candidate := original_position + Vector3(
+					direction.x * radius,
+					lift,
+					direction.y * radius
+				)
+				if is_capsule_position_clear(candidate):
+					_apply_recovery_position(candidate)
+					return
+
+	# Prefer the last grounded point; if that was destroyed too, return to
+	# the protected starter cavern instead of leaving the player trapped.
+	if is_capsule_position_clear(last_safe_position):
+		_apply_recovery_position(last_safe_position)
+		return
+
+	for lift in [0.18, 0.45, 0.75, 1.05, 1.35, 1.65]:
+		var spawn_candidate := spawn_position + Vector3.UP * lift
+		if is_capsule_position_clear(spawn_candidate):
+			_apply_recovery_position(spawn_candidate)
+			return
+
+	_apply_recovery_position(spawn_position + Vector3.UP * 1.0)
+
+
+func _apply_recovery_position(candidate: Vector3) -> void:
+	global_position = candidate
+	velocity = Vector3.ZERO
+	reset_physics_interpolation()
+
+
+func is_capsule_position_clear(candidate: Vector3) -> bool:
+	if body_collision == null or body_collision.shape == null:
+		return false
+
+	# Sample the whole capsule against the voxel density field. This catches
+	# a character embedded deeply inside a solid section, which may not
+	# intersect the surface triangles of a concave collider.
+	if is_instance_valid(terrain_generator):
+		var sample_heights := [0.12, 0.38, 0.70, 0.98]
+		var sample_directions := [
+			Vector2.ZERO, Vector2.RIGHT, Vector2.LEFT, Vector2.UP,
+			Vector2.DOWN, Vector2(1.0, 1.0).normalized(),
+			Vector2(1.0, -1.0).normalized(),
+			Vector2(-1.0, 1.0).normalized(),
+			Vector2(-1.0, -1.0).normalized()
+		]
+		for height in sample_heights:
+			for direction in sample_directions:
+				var sample_point := candidate + Vector3(
+					direction.x * 0.33,
+					height,
+					direction.y * 0.33
+				)
+				var density: float = terrain_generator.call("_density_at", sample_point)
+				if density > 0.04:
+					return false
+
+	# Also query the actual physics world so that other solid bodies and the
+	# rebuilt concave cave collider are respected.
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = body_collision.shape
+	query.transform = Transform3D(global_transform.basis, candidate) * body_collision.transform
+	query.collision_mask = collision_mask
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.exclude = [get_rid()]
+	query.margin = 0.0
+	return get_world_3d().direct_space_state.intersect_shape(query, 8).is_empty()
 
 
 func _try_fire() -> void:
