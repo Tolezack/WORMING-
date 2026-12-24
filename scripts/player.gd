@@ -54,6 +54,7 @@ func _ready() -> void:
 	rig = WORM_RIG.new()
 	rig.set("body_color", Color(0.31, 0.76, 0.24))
 	rig.set("visual_layer", 2)
+	rig.position = Vector3(0.0, 0.44, 0.0)
 	add_child(rig)
 	rig.call("set_visual_layer", 2)
 
