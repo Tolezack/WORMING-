@@ -253,6 +253,7 @@ func _build_chunk(chunk_index: Vector3i) -> void:
 	arrays[Mesh.ARRAY_COLOR] = colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	print("WORMING terrain chunk ", chunk_index, " vertices=", vertices.size(), " surfaces=", mesh.get_surface_count(), " first=", vertices[0])
 
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
