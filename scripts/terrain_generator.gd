@@ -1,6 +1,6 @@
 extends Node3D
-## Chunk-streamed, destructible terrain with a solid surface and deep 3D-noise caves.
-## The upper soil layer is protected from random cave noise so the player can walk.
+## Chunk-streamed, fully subterranean and destructible 3D-noise cave volume.
+## The playable world is enclosed by rock; there is no outdoor surface plane.
 
 const STEP := 2.0
 const CHUNKS_X := 8
@@ -43,7 +43,6 @@ var cave_cross_noise := FastNoiseLite.new()
 var cave_chamber_noise := FastNoiseLite.new()
 
 var chunk_nodes: Dictionary = {}
-var removed_spheres: Array[Vector4] = []
 var removed_by_chunk: Dictionary = {}
 var pending_chunks: Array[Vector2i] = []
 var pending_rebuilds: Array[Vector2i] = []
@@ -239,11 +238,9 @@ func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> floa
 		density = minf(density, point.distance_to(tunnel_center) - SPAWN_TUNNEL_RADIUS)
 
 	# Only inspect dig spheres touching this chunk while rebuilding its mesh.
-	var dig_list: Array = removed_spheres
+	var dig_list: Array = removed_by_chunk.get(_world_to_chunk(point), [])
 	if chunk_key.x >= 0 and chunk_key.y >= 0:
 		dig_list = removed_by_chunk.get(chunk_key, [])
-	else:
-		dig_list = removed_by_chunk.get(_world_to_chunk(point), [])
 	for removed in dig_list:
 		var center := Vector3(removed.x, removed.y, removed.z)
 		density = minf(density, point.distance_to(center) - removed.w)
@@ -253,7 +250,6 @@ func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> floa
 func dig(world_position: Vector3, radius: float = 2.6) -> void:
 	var safe_radius: float = clampf(radius, 1.25, 5.0)
 	var sphere := Vector4(world_position.x, world_position.y, world_position.z, safe_radius)
-	removed_spheres.append(sphere)
 
 	var chunk_x := floori((world_position.x - ORIGIN.x) / CHUNK_WORLD_SIZE)
 	var chunk_z := floori((world_position.z - ORIGIN.z) / CHUNK_WORLD_SIZE)
@@ -308,9 +304,9 @@ func _store_dig_for_chunk(key: Vector2i, sphere: Vector4) -> void:
 	removed_by_chunk[key] = local_spheres
 
 
-func _surface_intersects_dig(world_x: float, world_z: float, surface_y: float, removed: Vector4) -> bool:
+func _floor_intersects_dig(world_x: float, world_z: float, floor_y: float, removed: Vector4) -> bool:
 	var dx := world_x - removed.x
-	var dy := surface_y - removed.y
+	var dy := floor_y - removed.y
 	var dz := world_z - removed.z
 	return dx * dx + dy * dy + dz * dz <= removed.w * removed.w
 
@@ -473,7 +469,7 @@ func _add_spawn_cavern_floor_collision(chunk: StaticBody3D, chunk_origin: Vector
 				var local_key := _world_to_chunk(center)
 				var local_spheres: Array = removed_by_chunk.get(local_key, [])
 				for removed in local_spheres:
-					if _surface_intersects_dig(world_x, world_z, floor_y, removed):
+					if _floor_intersects_dig(world_x, world_z, floor_y, removed):
 						is_dug = true
 						break
 			if inside_floor and not is_dug:
