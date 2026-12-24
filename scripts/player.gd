@@ -75,9 +75,31 @@ func _ready() -> void:
 	camera.name = "WormCamera"
 	camera.position = Vector3(0.0, 0.66, -0.43)
 	camera.current = true
-	camera.cull_mask = 1
+	# Layer 1 is the world and layer 2 is the worm body. Face details use
+	# layer 3 so they do not fill the first-person camera.
+	camera.cull_mask = 3
 	camera.fov = 84.0
 	add_child(camera)
+
+	var headlamp := SpotLight3D.new()
+	headlamp.name = "CavernHeadlamp"
+	headlamp.position = Vector3(0.0, 0.04, 0.02)
+	headlamp.light_color = Color(1.0, 0.84, 0.68)
+	headlamp.light_energy = 2.1
+	headlamp.spot_range = 25.0
+	headlamp.spot_angle = 58.0
+	headlamp.shadow_enabled = false
+	headlamp.light_specular = 0.35
+	camera.add_child(headlamp)
+
+	var body_fill := OmniLight3D.new()
+	body_fill.name = "WormBodyFillLight"
+	body_fill.position = Vector3(0.0, 0.72, 0.28)
+	body_fill.light_color = Color(0.76, 0.86, 1.0)
+	body_fill.light_energy = 0.65
+	body_fill.omni_range = 13.0
+	body_fill.shadow_enabled = false
+	add_child(body_fill)
 
 	# The mount is a child of the player root. It follows body yaw and gets
 	# the camera pitch, but it never inherits the camera's position.
