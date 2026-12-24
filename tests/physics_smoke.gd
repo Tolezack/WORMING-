@@ -26,6 +26,16 @@ func _run_test() -> void:
 		await physics_frame
 
 	if not player.is_on_floor():
+		var terrain_node = game.get_node_or_null("Large_3D_Noise_Cavern_World")
+		var chunk_count: int = 0
+		if terrain_node != null:
+			chunk_count = terrain_node.get("chunk_nodes").size()
+		var ray_start := player.global_position + Vector3(0.0, 8.0, 0.0)
+		var ray_end := player.global_position - Vector3(0.0, 12.0, 0.0)
+		var ray_query := PhysicsRayQueryParameters3D.create(ray_start, ray_end)
+		ray_query.exclude = [player.get_rid()]
+		var floor_hit := player.get_world_3d().direct_space_state.intersect_ray(ray_query)
+		print("WORMING_DEBUG position=", player.global_position, " velocity=", player.velocity, " chunks=", chunk_count, " ray_hit=", floor_hit)
 		push_error("WORMING_SMOKE: player did not settle on solid terrain")
 		quit(1)
 		return
