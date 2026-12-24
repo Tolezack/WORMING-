@@ -13,12 +13,14 @@ const SPEED := 7.0
 const JUMP_VELOCITY := 6.6
 const GRAVITY := 19.0
 const MOUSE_SENSITIVITY := 0.0022
-const DIG_INTERVAL := 0.24
-const DIG_RADIUS := 2.35
+const DIG_INTERVAL := 0.28
+const DIG_RADIUS := 1.45
+const DIG_RANGE := 9.0
+const WEAPON_RANGE := 65.0
 const WEAPONS := [
-	{"name": "SCATTERGUN", "damage": 22, "rate": 0.19, "mag": 24, "reserve": 120, "reload": 1.35, "spread": 0.009},
-	{"name": "GRENADE LAUNCHER", "damage": 48, "rate": 0.72, "mag": 6, "reserve": 42, "reload": 1.65, "spread": 0.018},
-	{"name": "MINIGUN", "damage": 12, "rate": 0.075, "mag": 40, "reserve": 200, "reload": 1.8, "spread": 0.035}
+	{"name": "SCATTERGUN", "damage": 22, "rate": 0.19, "mag": 24, "reserve": 120, "reload": 1.35, "spread": 0.009, "terrain_radius": 1.4},
+	{"name": "GRENADE LAUNCHER", "damage": 48, "rate": 0.72, "mag": 6, "reserve": 42, "reload": 1.65, "spread": 0.018, "terrain_radius": 2.25},
+	{"name": "MINIGUN", "damage": 12, "rate": 0.075, "mag": 40, "reserve": 200, "reload": 1.8, "spread": 0.035, "terrain_radius": 1.25}
 ]
 
 var health := 100
@@ -33,6 +35,8 @@ var is_dead := false
 var spawn_position := Vector3(0.0, 6.0, 0.0)
 
 var camera: Camera3D
+var camera_pivot: Node3D
+var spring_arm: SpringArm3D
 var weapon_anchor: Node3D
 var weapon_node: Node3D
 var rig: Node3D
@@ -71,15 +75,32 @@ func _ready() -> void:
 	add_child(rig)
 	rig.call("set_visual_layer", 2)
 
+	# Shift-lock style shoulder camera. The camera stays behind and to the
+	# right of the worm, while mouse X rotates the body and mouse Y pitches
+	# this pivot. SpringArm3D uses the camera frustum to stop at cave walls.
+	camera_pivot = Node3D.new()
+	camera_pivot.name = "CameraPivot"
+	camera_pivot.position = Vector3(0.0, 0.86, 0.0)
+	camera_pivot.rotation.x = deg_to_rad(-8.0)
+	add_child(camera_pivot)
+
+	spring_arm = SpringArm3D.new()
+	spring_arm.name = "CameraSpringArm"
+	spring_arm.position = Vector3(0.58, 0.10, 0.0)
+	spring_arm.spring_length = 4.6
+	spring_arm.margin = 0.28
+	spring_arm.collision_mask = 1
+	camera_pivot.add_child(spring_arm)
+
 	camera = Camera3D.new()
 	camera.name = "WormCamera"
-	camera.position = Vector3(0.0, 0.66, -0.43)
 	camera.current = true
-	# Layer 1 is the world and layer 2 is the worm body. Face details use
-	# layer 3 so they do not fill the first-person camera.
-	camera.cull_mask = 3
-	camera.fov = 84.0
-	add_child(camera)
+	# Layer 1 is the world, layer 2 is the worm body and layer 3 is its face.
+	camera.cull_mask = 7
+	camera.fov = 78.0
+	camera.near = 0.12
+	spring_arm.add_child(camera)
+	spring_arm.add_excluded_object(get_rid())
 
 	var headlamp := SpotLight3D.new()
 	headlamp.name = "CavernHeadlamp"
@@ -101,12 +122,12 @@ func _ready() -> void:
 	body_fill.shadow_enabled = false
 	add_child(body_fill)
 
-	# The mount is a child of the player root. It follows body yaw and gets
-	# the camera pitch, but it never inherits the camera's position.
+	# The weapon stays attached near the head, follows camera pitch and is
+	# deliberately smaller than the old oversized first-person model.
 	weapon_anchor = Node3D.new()
 	weapon_anchor.name = "BodyWeaponMount"
-	weapon_anchor.position = Vector3(0.38, 0.58, -0.34)
-	weapon_anchor.rotation.x = camera.rotation.x
+	weapon_anchor.position = Vector3(0.34, 0.54, -0.34)
+	weapon_anchor.rotation.x = camera_pivot.rotation.x
 	add_child(weapon_anchor)
 	_equip_weapon(0)
 
@@ -115,8 +136,8 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	if is_instance_valid(weapon_anchor) and is_instance_valid(camera):
-		weapon_anchor.rotation.x = camera.rotation.x
+	if is_instance_valid(weapon_anchor) and is_instance_valid(camera_pivot):
+		weapon_anchor.rotation.x = camera_pivot.rotation.x
 
 
 func _input(event: InputEvent) -> void:
@@ -125,9 +146,11 @@ func _input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		# Shift-lock: horizontal mouse motion turns the worm; vertical motion
+		# tilts the shoulder camera without rolling the character.
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
-		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
-		camera.rotation.x = clampf(camera.rotation.x, deg_to_rad(-78.0), deg_to_rad(78.0))
+		camera_pivot.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
+		camera_pivot.rotation.x = clampf(camera_pivot.rotation.x, deg_to_rad(-65.0), deg_to_rad(35.0))
 
 	if event.is_action_pressed("weapon_1"):
 		switch_weapon(0)
@@ -285,7 +308,7 @@ func _try_fire() -> void:
 	var spread := float(weapon["spread"])
 	direction += camera.global_transform.basis.x * randf_range(-spread, spread)
 	direction += camera.global_transform.basis.y * randf_range(-spread, spread)
-	var endpoint := origin + direction.normalized() * 100.0
+	var endpoint := origin + direction.normalized() * WEAPON_RANGE
 
 	var query := PhysicsRayQueryParameters3D.create(origin, endpoint)
 	query.exclude = [get_rid()]
@@ -294,8 +317,17 @@ func _try_fire() -> void:
 	if not hit.is_empty():
 		endpoint = hit.position
 		var collider: Object = hit.get("collider")
-		if collider != null and collider.has_method("take_damage"):
-			collider.call("take_damage", int(weapon["damage"]))
+		if collider != null:
+			if collider.has_method("take_damage"):
+				collider.call("take_damage", int(weapon["damage"]))
+			# Every weapon also excavates rock on impact. The launcher has a
+			# wider impact cut; scattergun and minigun cuts stay compact.
+			if collider.has_method("dig"):
+				collider.call(
+					"dig",
+					hit.position - hit.normal * 0.12,
+					float(weapon["terrain_radius"])
+				)
 
 	_spawn_tracer(origin, endpoint)
 	_emit_ammo()
@@ -307,7 +339,7 @@ func _try_dig() -> void:
 	dig_timer = DIG_INTERVAL
 
 	var origin := camera.global_position
-	var endpoint := origin + (-camera.global_transform.basis.z) * 85.0
+	var endpoint := origin + (-camera.global_transform.basis.z) * DIG_RANGE
 	var query := PhysicsRayQueryParameters3D.create(origin, endpoint)
 	query.exclude = [get_rid()]
 	query.collision_mask = 1
@@ -317,7 +349,7 @@ func _try_dig() -> void:
 
 	var collider: Object = hit.get("collider")
 	if collider != null and collider.has_method("dig"):
-		collider.call("dig", hit.position, DIG_RADIUS)
+		collider.call("dig", hit.position - hit.normal * 0.12, DIG_RADIUS)
 
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:
@@ -373,6 +405,7 @@ func _equip_weapon(index: int) -> void:
 		weapon_node = null
 	weapon_node = SCATTERGUN_MODEL.new()
 	weapon_node.call("set_variant", index)
+	weapon_node.scale = Vector3.ONE * 0.42
 	weapon_anchor.add_child(weapon_node)
 
 

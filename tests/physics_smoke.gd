@@ -28,13 +28,27 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	var camera := player.get_node_or_null("WormCamera") as Camera3D
-	if camera == null or not camera.current or camera.position != Vector3(0.0, 0.66, -0.43):
-		push_error("WORMING_SMOKE: player camera is not locked to first person")
+	var camera_pivot := player.get_node_or_null("CameraPivot") as Node3D
+	if camera_pivot == null:
+		push_error("WORMING_SMOKE: shift-lock camera pivot is missing")
+		quit(1)
+		return
+	var spring_arm := camera_pivot.get_node_or_null("CameraSpringArm") as SpringArm3D
+	if spring_arm == null:
+		push_error("WORMING_SMOKE: camera spring arm is missing")
+		quit(1)
+		return
+	var camera := spring_arm.get_node_or_null("WormCamera") as Camera3D
+	if camera == null or not camera.current or spring_arm.spring_length < 4.0:
+		push_error("WORMING_SMOKE: third-person camera is not positioned behind the worm")
+		quit(1)
+		return
+	if spring_arm.collision_mask != 1 or spring_arm.margin < 0.2 or camera.near < 0.1:
+		push_error("WORMING_SMOKE: camera collision protection is not configured")
 		quit(1)
 		return
 	if InputMap.has_action("toggle_view"):
-		push_error("WORMING_SMOKE: third-person toggle still exists")
+		push_error("WORMING_SMOKE: obsolete camera toggle action still exists")
 		quit(1)
 		return
 
@@ -50,8 +64,18 @@ func _run_test() -> void:
 		push_error("WORMING_SMOKE: worm body triangle winding is reversed")
 		quit(1)
 		return
-	if (camera.cull_mask & 2) == 0 or (rig_mesh.layers & 2) == 0:
-		push_error("WORMING_SMOKE: player body is hidden from the first-person camera")
+	if (camera.cull_mask & 7) != 7 or (rig_mesh.layers & 2) == 0:
+		push_error("WORMING_SMOKE: player body or face is hidden from the shoulder camera")
+		quit(1)
+		return
+	var weapon_anchor := player.get_node_or_null("BodyWeaponMount") as Node3D
+	if weapon_anchor == null or weapon_anchor.get_child_count() == 0:
+		push_error("WORMING_SMOKE: body-mounted weapon is missing")
+		quit(1)
+		return
+	var weapon_model := weapon_anchor.get_child(0) as Node3D
+	if weapon_model == null or weapon_model.scale.x > 0.5:
+		push_error("WORMING_SMOKE: weapon model is still oversized")
 		quit(1)
 		return
 
@@ -77,6 +101,34 @@ func _run_test() -> void:
 		return
 	if spawn_chunk.find_child("StarterCavernFloorCollision", true, false) == null:
 		push_error("WORMING_SMOKE: starter cave floor collision is missing")
+		quit(1)
+		return
+
+	var hard_bounds := terrain.get_node_or_null("IndestructibleWorldBounds") as StaticBody3D
+	if hard_bounds == null:
+		push_error("WORMING_SMOKE: indestructible world boundary collider is missing")
+		quit(1)
+		return
+	var hard_bound_shapes := 0
+	for child in hard_bounds.get_children():
+		if child is CollisionShape3D:
+			hard_bound_shapes += 1
+	if hard_bound_shapes != 6:
+		push_error("WORMING_SMOKE: all six indestructible world boundaries were not created")
+		quit(1)
+		return
+	var boundary_probe := Vector3(-74.0, -10.0, 6.0)
+	if float(terrain.call("_density_at", boundary_probe)) <= 0.0:
+		push_error("WORMING_SMOKE: world boundary is not solid before digging")
+		quit(1)
+		return
+	terrain.call("dig", boundary_probe, 3.0)
+	if float(terrain.call("_density_at", boundary_probe)) <= 0.0:
+		push_error("WORMING_SMOKE: digging can remove the protected world boundary")
+		quit(1)
+		return
+	if float(terrain.call("_density_at", Vector3(-81.0, -10.0, 6.0))) <= 0.0:
+		push_error("WORMING_SMOKE: volume outside world bounds is not solid")
 		quit(1)
 		return
 
@@ -181,7 +233,7 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	print("WORMING_SMOKE_OK: closed cave volume; textured rock; first-person body visible; shadow-free headlamp; moved %.2f units; budgeted digging; trapped-player recovery" % moved_distance)
+	print("WORMING_SMOKE_OK: closed cave volume; shift-lock shoulder camera; visible worm body; compact weapons; protected unbreakable boundaries; weapon terrain carving; moved %.2f units; trapped-player recovery" % moved_distance)
 	quit(0)
 
 

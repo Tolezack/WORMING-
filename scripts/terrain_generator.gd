@@ -49,6 +49,7 @@ var pending_rebuilds: Array[Vector2i] = []
 var last_focus_chunk := Vector2i(-999, -999)
 var focus_position := Vector3.ZERO
 var terrain_material: StandardMaterial3D
+var world_bounds_body: StaticBody3D
 
 
 func generate(world_seed: int = 20261224) -> void:
@@ -65,6 +66,7 @@ func generate(world_seed: int = 20261224) -> void:
 	terrain_material.uv1_triplanar_sharpness = 4.0
 	terrain_material.texture_repeat = true
 	terrain_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_create_indestructible_world_bounds()
 
 
 func _process(_delta: float) -> void:
@@ -89,6 +91,67 @@ func _recover_players_after_edit() -> void:
 	for player_node in get_tree().get_nodes_in_group("terrain_players"):
 		if is_instance_valid(player_node) and player_node.has_method("recover_from_terrain_edit"):
 			player_node.call_deferred("recover_from_terrain_edit")
+
+
+func _create_indestructible_world_bounds() -> void:
+	if is_instance_valid(world_bounds_body):
+		return
+
+	# These six solid boxes sit inside the outer rock band. They are separate
+	# from the editable cave mesh, so even a malformed dig cannot open an exit.
+	world_bounds_body = StaticBody3D.new()
+	world_bounds_body.name = "IndestructibleWorldBounds"
+	world_bounds_body.collision_layer = 1
+	world_bounds_body.collision_mask = 1
+	var thickness := 1.2
+	var center_x := ORIGIN.x + WORLD_WIDTH * 0.5
+	var center_z := ORIGIN.z + WORLD_DEPTH * 0.5
+	var center_y := (WORLD_BOTTOM + WORLD_TOP) * 0.5
+	var vertical_span := WORLD_TOP - WORLD_BOTTOM + thickness * 2.0
+	var horizontal_x := WORLD_WIDTH + thickness * 2.0
+	var horizontal_z := WORLD_DEPTH + thickness * 2.0
+
+	_add_world_bound_box(
+		"WestBoundary",
+		Vector3(thickness, vertical_span, horizontal_z),
+		Vector3(ORIGIN.x + WORLD_EDGE_MARGIN, center_y, center_z)
+	)
+	_add_world_bound_box(
+		"EastBoundary",
+		Vector3(thickness, vertical_span, horizontal_z),
+		Vector3(ORIGIN.x + WORLD_WIDTH - WORLD_EDGE_MARGIN, center_y, center_z)
+	)
+	_add_world_bound_box(
+		"NorthBoundary",
+		Vector3(horizontal_x, vertical_span, thickness),
+		Vector3(center_x, center_y, ORIGIN.z + WORLD_EDGE_MARGIN)
+	)
+	_add_world_bound_box(
+		"SouthBoundary",
+		Vector3(horizontal_x, vertical_span, thickness),
+		Vector3(center_x, center_y, ORIGIN.z + WORLD_DEPTH - WORLD_EDGE_MARGIN)
+	)
+	_add_world_bound_box(
+		"LowerBoundary",
+		Vector3(horizontal_x, thickness, horizontal_z),
+		Vector3(center_x, WORLD_BOTTOM + WORLD_EDGE_MARGIN, center_z)
+	)
+	_add_world_bound_box(
+		"UpperBoundary",
+		Vector3(horizontal_x, thickness, horizontal_z),
+		Vector3(center_x, WORLD_TOP - WORLD_EDGE_MARGIN, center_z)
+	)
+	add_child(world_bounds_body)
+
+
+func _add_world_bound_box(box_name: String, box_size: Vector3, box_position: Vector3) -> void:
+	var shape := BoxShape3D.new()
+	shape.size = box_size
+	var collision := CollisionShape3D.new()
+	collision.name = box_name
+	collision.shape = shape
+	collision.position = box_position
+	world_bounds_body.add_child(collision)
 
 
 func _make_rock_texture() -> Texture2D:
@@ -210,14 +273,6 @@ func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> floa
 	if spawn_distance <= SPAWN_SAFE_RADIUS:
 		density = maxf(density, 2.0)
 
-	# The bounds are closed rock walls, not a terrain surface or outdoor floor.
-	var edge_x := minf(point.x - ORIGIN.x, ORIGIN.x + WORLD_WIDTH - point.x)
-	var edge_z := minf(point.z - ORIGIN.z, ORIGIN.z + WORLD_DEPTH - point.z)
-	var edge_y := minf(point.y - WORLD_BOTTOM, WORLD_TOP - point.y)
-	var edge_distance := minf(minf(edge_x, edge_z), edge_y)
-	var boundary_field := (WORLD_EDGE_MARGIN - edge_distance) * 2.5
-	density = maxf(density, boundary_field)
-
 	# Guaranteed starter chamber with a flat, destructible floor.
 	var spawn_center := get_spawn_cave_center(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
 	var chamber_local := Vector3(
@@ -245,10 +300,20 @@ func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> floa
 		var center := Vector3(removed.x, removed.y, removed.z)
 		density = minf(density, point.distance_to(center) - removed.w)
 
+	# Apply the boundary AFTER every cave carve and dig sphere. No stored cut
+	# can ever turn this perimeter into air.
+	var edge_x := minf(point.x - ORIGIN.x, ORIGIN.x + WORLD_WIDTH - point.x)
+	var edge_z := minf(point.z - ORIGIN.z, ORIGIN.z + WORLD_DEPTH - point.z)
+	var edge_y := minf(point.y - WORLD_BOTTOM, WORLD_TOP - point.y)
+	var edge_distance := minf(minf(edge_x, edge_z), edge_y)
+	var boundary_field := (WORLD_EDGE_MARGIN - edge_distance) * 2.5 + 0.05
+	density = maxf(density, boundary_field)
+
 	return density
 
-func dig(world_position: Vector3, radius: float = 2.6) -> void:
-	var safe_radius: float = clampf(radius, 1.25, 5.0)
+
+func dig(world_position: Vector3, radius: float = 1.45) -> void:
+	var safe_radius: float = clampf(radius, 1.25, 3.0)
 	var sphere := Vector4(world_position.x, world_position.y, world_position.z, safe_radius)
 
 	var chunk_x := floori((world_position.x - ORIGIN.x) / CHUNK_WORLD_SIZE)
@@ -286,7 +351,7 @@ func _store_dig_for_chunk(key: Vector2i, sphere: Vector4) -> void:
 		var distance := old_center.distance_to(new_center)
 		if distance < minf(old.w, sphere.w) * 0.65:
 			var merged_center := old_center.lerp(new_center, 0.5)
-			var merged_radius := clampf(maxf(maxf(old.w, sphere.w), distance * 0.5 + minf(old.w, sphere.w) * 0.8), 1.25, 6.5)
+			var merged_radius := clampf(maxf(maxf(old.w, sphere.w), distance * 0.5 + minf(old.w, sphere.w) * 0.8), 1.25, 2.4)
 			local_spheres[index] = Vector4(merged_center.x, merged_center.y, merged_center.z, merged_radius)
 			removed_by_chunk[key] = local_spheres
 			return
@@ -298,7 +363,7 @@ func _store_dig_for_chunk(key: Vector2i, sphere: Vector4) -> void:
 		var first_center := Vector3(first.x, first.y, first.z)
 		var second_center := Vector3(second.x, second.y, second.z)
 		var combined_center := first_center.lerp(second_center, 0.5)
-		var combined_radius := clampf(first_center.distance_to(second_center) * 0.5 + maxf(first.w, second.w), 1.25, 7.0)
+		var combined_radius := clampf(first_center.distance_to(second_center) * 0.5 + maxf(first.w, second.w), 1.25, 2.4)
 		local_spheres.push_front(Vector4(combined_center.x, combined_center.y, combined_center.z, combined_radius))
 	local_spheres.append(sphere)
 	removed_by_chunk[key] = local_spheres
