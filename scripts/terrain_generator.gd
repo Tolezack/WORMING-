@@ -399,7 +399,25 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	# Every generated triangle is a cave wall, floor or ceiling. There is
 	# no surface-height collision; use the complete cave shell instead.
 	var cave_faces := PackedVector3Array()
+	var starter_center := get_spawn_cave_center(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
+	var starter_floor_y := get_spawn_cave_floor_y(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
+	var starter_floor_radius := SPAWN_CAVE_HALF_WIDTH * sqrt(
+		1.0 - pow(SPAWN_CAVE_FLOOR_DEPTH / SPAWN_CAVE_HALF_HEIGHT, 2.0)
+	) - 0.15
+
 	for vertex_index in range(0, vertices.size(), 3):
+		var face_center := (
+			vertices[vertex_index]
+			+ vertices[vertex_index + 1]
+			+ vertices[vertex_index + 2]
+		) / 3.0 + chunk_origin
+		var on_starter_floor := (
+			Vector2(face_center.x - starter_center.x, face_center.z - starter_center.z).length() < starter_floor_radius
+			and absf(face_center.y - starter_floor_y) < 0.65
+		)
+		if on_starter_floor:
+			continue
+
 		# Reverse the visual winding for the collision shell so its faces
 		# point from solid rock into the walkable cave air.
 		cave_faces.append(vertices[vertex_index])
