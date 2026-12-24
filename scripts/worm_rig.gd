@@ -105,7 +105,7 @@ func _build_continuous_body() -> void:
 			var c := (ring + 1) * RADIAL_COUNT + side
 			var d := (ring + 1) * RADIAL_COUNT + next_side
 			# Consistent outward winding around the tube.
-			indices.append_array(PackedInt32Array([a, b, c, b, d, c]))
+			indices.append_array(PackedInt32Array([a, c, b, b, c, d]))
 
 	# Close both tube ends so the skin has no open, paper-thin rims.
 	var start_center := vertices.size()
@@ -127,10 +127,10 @@ func _build_continuous_body() -> void:
 	for side in range(RADIAL_COUNT):
 		var next_side := (side + 1) % RADIAL_COUNT
 		indices.append_array(PackedInt32Array([
-			start_center, next_side, side,
+			start_center, side, next_side,
 			end_center,
-			(RING_COUNT - 1) * RADIAL_COUNT + side,
-			(RING_COUNT - 1) * RADIAL_COUNT + next_side
+			(RING_COUNT - 1) * RADIAL_COUNT + next_side,
+			(RING_COUNT - 1) * RADIAL_COUNT + side
 		]))
 
 	var arrays: Array = []
