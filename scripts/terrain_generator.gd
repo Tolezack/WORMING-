@@ -15,6 +15,7 @@ const SPAWN_CAVE_CENTER := Vector2(6.0, 6.0)
 const SPAWN_CAVE_DEPTH := 12.5
 const SPAWN_CAVE_HALF_WIDTH := 5.5
 const SPAWN_CAVE_HALF_HEIGHT := 3.6
+const SPAWN_CAVE_FLOOR_DEPTH := 1.7
 const SPAWN_TUNNEL_LENGTH := 24.0
 const SPAWN_TUNNEL_RADIUS := 1.65
 const SPAWN_SAFE_RADIUS := 16.0
@@ -147,9 +148,12 @@ func get_spawn_cave_center(x: float, z: float) -> Vector3:
 	return Vector3(x, get_surface_height(x, z) - SPAWN_CAVE_DEPTH, z)
 
 
+func get_spawn_cave_floor_y(x: float, z: float) -> float:
+	return get_spawn_cave_center(x, z).y - SPAWN_CAVE_FLOOR_DEPTH
+
+
 func get_spawn_position(x: float, z: float) -> Vector3:
-	var center := get_spawn_cave_center(x, z)
-	return Vector3(x, center.y - SPAWN_CAVE_HALF_HEIGHT + 0.18, z)
+	return Vector3(x, get_spawn_cave_floor_y(x, z) + 0.18, z)
 
 
 func _grid_position(gx: int, gy: int, gz: int) -> Vector3:
@@ -169,7 +173,9 @@ func _density_at(point: Vector3) -> float:
 		(point.y - spawn_center.y) / SPAWN_CAVE_HALF_HEIGHT,
 		(point.z - spawn_center.z) / SPAWN_CAVE_HALF_WIDTH
 	)
-	var chamber_field := (chamber_local.length() - 1.0) * SPAWN_CAVE_HALF_HEIGHT
+	var ellipsoid_field := (chamber_local.length() - 1.0) * SPAWN_CAVE_HALF_HEIGHT
+	var floor_field := get_spawn_cave_floor_y(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y) - point.y
+	var chamber_field := maxf(ellipsoid_field, floor_field)
 	density = minf(density, chamber_field)
 
 	# A short tunnel leaves the starter chamber and leads toward the natural
@@ -371,6 +377,7 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 
 	if not cave_faces.is_empty():
 		var concave := ConcavePolygonShape3D.new()
+		concave.backface_collision = true
 		concave.set_faces(cave_faces)
 		var collision := CollisionShape3D.new()
 		collision.name = "UndergroundCaveCollision"
@@ -409,8 +416,60 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	)
 	chunk.add_child(walk_collision)
 
+	_add_spawn_cavern_floor_collision(chunk, chunk_origin)
+
 	add_child(chunk)
 	chunk_nodes[key] = chunk
+
+
+func _add_spawn_cavern_floor_collision(chunk: StaticBody3D, chunk_origin: Vector3) -> void:
+	var center := get_spawn_cave_center(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
+	if (
+		center.x < chunk_origin.x
+		or center.x > chunk_origin.x + CHUNK_WORLD_SIZE
+		or center.z < chunk_origin.z
+		or center.z > chunk_origin.z + CHUNK_WORLD_SIZE
+	):
+		return
+
+	# The marching-tetrahedra cave shell is visual and supplies the walls.
+	# A heightmap patch gives the small starter room a dependable walkable
+	# floor, and its samples are removed by the same 3D dig spheres.
+	var floor_y := get_spawn_cave_floor_y(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
+	var floor_radius := SPAWN_CAVE_HALF_WIDTH * sqrt(
+		1.0 - pow(SPAWN_CAVE_FLOOR_DEPTH / SPAWN_CAVE_HALF_HEIGHT, 2.0)
+	) - 0.15
+	var floor_map := HeightMapShape3D.new()
+	floor_map.map_width = 11
+	floor_map.map_depth = 11
+	var floor_data := PackedFloat32Array()
+
+	for map_z in range(floor_map.map_depth):
+		for map_x in range(floor_map.map_width):
+			var world_x := center.x + float(map_x - 5)
+			var world_z := center.z + float(map_z - 5)
+			var inside_floor := Vector2(world_x - center.x, world_z - center.z).length() <= floor_radius
+			var is_dug := false
+			if inside_floor:
+				for removed in removed_spheres:
+					if _surface_intersects_dig(world_x, world_z, floor_y, removed):
+						is_dug = true
+						break
+			if inside_floor and not is_dug:
+				floor_data.append(floor_y - chunk_origin.y)
+			else:
+				floor_data.append(NAN)
+
+	floor_map.map_data = floor_data
+	var floor_collision := CollisionShape3D.new()
+	floor_collision.name = "StarterCavernFloorCollision"
+	floor_collision.shape = floor_map
+	floor_collision.position = Vector3(
+		center.x - chunk_origin.x,
+		0.0,
+		center.z - chunk_origin.z
+	)
+	chunk.add_child(floor_collision)
 
 
 func _polygonize_tetra(
