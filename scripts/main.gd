@@ -99,9 +99,9 @@ func _spawn_player() -> void:
 	player = PLAYER.new()
 	var spawn_x := 6.0
 	var spawn_z := 6.0
-	var ground_height: float = terrain_generator.call("get_surface_height", spawn_x, spawn_z)
-	player.position = Vector3(spawn_x, ground_height + 0.14, spawn_z)
+	player.position = terrain_generator.call("get_spawn_position", spawn_x, spawn_z)
 	player.spawn_position = player.position
+	player.call("set_terrain_generator", terrain_generator)
 	add_child(player)
 	# Create the spawn chunk immediately so the worm has solid ground on frame one.
 	terrain_generator.call("set_focus", player.global_position)
