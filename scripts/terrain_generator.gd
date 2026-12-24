@@ -299,9 +299,11 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 		var center := (world_a + world_b + world_c) / 3.0
 		var depth: float = get_surface_height(center.x, center.z) - center.y
 		if depth > 1.25:
+			# Physics face normals must point from solid rock into cave air.
+			# Rendering uses the opposite geometric winding convention.
 			cave_faces.append(vertices[vertex_index])
-			cave_faces.append(vertices[vertex_index + 1])
 			cave_faces.append(vertices[vertex_index + 2])
+			cave_faces.append(vertices[vertex_index + 1])
 
 	if not cave_faces.is_empty():
 		var concave := ConcavePolygonShape3D.new()
