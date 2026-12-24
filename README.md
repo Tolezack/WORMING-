@@ -1,35 +1,36 @@
 # WORMING!
 
-A stylized first-person arena shooter starring a single playable worm.
+WORMING! is a Godot 4.6 first-person shooter where **you play as the worm**.
 
 ## Current prototype
 
-- You control the worm. No enemy bots are spawned.
-- One continuous, smoothly deforming worm body driven by a Verlet-style spine.
-- First-person camera by default; press **V** to switch to a third-person chase camera and see the whole worm.
-- Large 128 × 128 meter noise-built landscape with a central cavern, side chambers, winding 3D tunnels and two surface entrances.
-- Right mouse digs into the rock and rebuilds the local cave volume.
-- Three original, chunky TF2-inspired weapons made from low-poly meshes: Cave Carver, Burrow Buster and Mud Mortar.
-- Linux x86_64 export via GitHub Actions.
+- One continuous, tapered worm body with an eight-bone articulated spine.
+- First-person movement, jumping, health, ammunition and reloads.
+- Three original weapons built from meshes: scattergun, launcher and minigun.
+- A large 160 × 160 unit terrain made from chunked 3D noise.
+- Underground tunnel networks, noise-shaped caverns and noise-generated entrances.
+- Digging: hold the right mouse button to excavate the terrain in front of you.
+- Chunk regeneration keeps digging local instead of rebuilding the entire map.
+
+There are no bot enemies or arena platforms in this prototype.
 
 ## Controls
 
-- **WASD** move
-- **Space** jump
-- **Mouse left** fire
-- **Mouse right** dig rock
-- **R** reload
-- **1 / 2 / 3** change weapon
-- **V** toggle FPS / chase camera
-- **Esc** release/capture mouse
+| Control | Action |
+|---|---|
+| WASD | Move |
+| Mouse | Look |
+| Space | Jump |
+| Left mouse | Fire |
+| Right mouse | Dig |
+| R | Reload |
+| 1 / 2 / 3 | Select weapon |
+| Esc | Release / recapture mouse |
 
-## Build
+## Run on Linux
 
-Open with Godot 4.6 or run:
+Open the project with Godot 4.6, or download the Linux x86_64 build from the
+GitHub Actions artifact named `WORMING-Linux-x86_64`.
 
-```sh
-godot --headless --editor --path .
-godot --path .
-```
-
-The GitHub Actions workflow exports `build/WORMING.x86_64`.
+The repository includes a GitHub Actions workflow that imports, validates and
+exports the Linux build on every push to `main`.
