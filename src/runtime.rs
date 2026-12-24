@@ -3,7 +3,7 @@ use crate::model::{TasKey, TasMacro};
 use crate::retroarch::RetroArchClient;
 use crate::solver::{self, SolverConfig};
 use crate::vision::{self, VisionReport};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::collections::BTreeSet;
 use std::sync::{

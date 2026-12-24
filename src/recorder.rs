@@ -48,7 +48,7 @@ pub fn start_listener() -> (RecordClock, Receiver<RecorderMessage>) {
 
             if let Err(error) = result {
                 let _ = sender.send(RecorderMessage::Failed(format!(
-                    "Captura global de teclado indisponível: {error}"
+                    "Captura global de teclado indisponível: {error:?}"
                 )));
             }
         })
