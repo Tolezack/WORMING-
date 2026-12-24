@@ -223,6 +223,34 @@ func _update_body_mesh(owner: CharacterBody3D) -> void:
 			var d := (ring + 1) * RADIAL_SEGMENTS + next_segment
 			indices.append_array(PackedInt32Array([a, b, c, b, d, c]))
 
+	# Close the nose and tail rings so the worm is one sealed continuous skin.
+	var head_cap_index := vertices.size()
+	vertices.append(centers[0])
+	normals.append((centers[0] - centers[1]).normalized())
+	colors.append(body_color)
+	uvs.append(Vector2.ZERO)
+	for segment in range(RADIAL_SEGMENTS):
+		var next_segment := (segment + 1) % RADIAL_SEGMENTS
+		indices.append_array(PackedInt32Array([
+			head_cap_index,
+			next_segment,
+			segment
+		]))
+
+	var tail_ring_start := (centers.size() - 1) * RADIAL_SEGMENTS
+	var tail_cap_index := vertices.size()
+	vertices.append(centers[centers.size() - 1])
+	normals.append((centers[centers.size() - 1] - centers[centers.size() - 2]).normalized())
+	colors.append(body_color.darkened(0.18))
+	uvs.append(Vector2(0.0, 1.0))
+	for segment in range(RADIAL_SEGMENTS):
+		var next_segment := (segment + 1) % RADIAL_SEGMENTS
+		indices.append_array(PackedInt32Array([
+			tail_cap_index,
+			tail_ring_start + segment,
+			tail_ring_start + next_segment
+		]))
+
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
