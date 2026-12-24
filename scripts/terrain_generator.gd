@@ -270,7 +270,6 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	chunk.add_child(visual)
 
 	var concave := ConcavePolygonShape3D.new()
-	concave.backface_collision_enabled = true
 	concave.set_faces(vertices)
 	var collision := CollisionShape3D.new()
 	collision.name = "CavernSurfaceCollision"
