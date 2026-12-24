@@ -58,7 +58,7 @@ func _ready() -> void:
 	camera.name = "WormFPSCamera"
 	camera.position = Vector3(0.0, 1.02, -0.88)
 	camera.current = true
-	camera.cull_mask = 3
+	camera.cull_mask = 0xFFFFFFFF
 	camera.fov = 88.0
 	add_child(camera)
 
@@ -66,6 +66,20 @@ func _ready() -> void:
 	weapon_anchor.name = "WeaponViewModel"
 	weapon_anchor.position = Vector3(0.43, -0.34, -0.78)
 	camera.add_child(weapon_anchor)
+
+	# Temporary camera-space marker used to diagnose world geometry visibility.
+	var camera_marker := MeshInstance3D.new()
+	camera_marker.name = "DEBUG_CAMERA_SPACE_MARKER"
+	var camera_marker_mesh := BoxMesh.new()
+	camera_marker_mesh.size = Vector3(0.6, 0.6, 0.6)
+	camera_marker.mesh = camera_marker_mesh
+	camera_marker.position = Vector3(0.0, 0.0, -5.0)
+	var camera_marker_material := StandardMaterial3D.new()
+	camera_marker_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	camera_marker_material.albedo_color = Color(1.0, 0.05, 0.03)
+	camera_marker.material_override = camera_marker_material
+	camera.add_child(camera_marker)
+
 	_equip_weapon(0)
 	_update_camera_mode()
 
