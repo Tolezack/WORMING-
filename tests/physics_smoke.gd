@@ -38,9 +38,20 @@ func _run_test() -> void:
 		quit(1)
 		return
 
+	var headlamp := camera.get_node_or_null("CavernHeadlamp") as SpotLight3D
+	var body_fill := player.get_node_or_null("WormBodyFillLight") as OmniLight3D
+	if headlamp == null or headlamp.shadow_enabled or body_fill == null or body_fill.shadow_enabled:
+		push_error("WORMING_SMOKE: cave lighting is missing or uses expensive shadows")
+		quit(1)
+		return
+
 	var rig_mesh := player.find_child("ContinuousWormBody", true, false) as MeshInstance3D
 	if rig_mesh == null or not _mesh_has_godot_front_winding(rig_mesh.mesh as ArrayMesh):
 		push_error("WORMING_SMOKE: worm body triangle winding is reversed")
+		quit(1)
+		return
+	if (camera.cull_mask & 2) == 0 or (rig_mesh.layers & 2) == 0:
+		push_error("WORMING_SMOKE: player body is hidden from the first-person camera")
 		quit(1)
 		return
 
@@ -56,9 +67,22 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	var surface_y: float = terrain.call("get_surface_height", player.global_position.x, player.global_position.z)
-	if surface_y - player.global_position.y < 10.0:
-		push_error("WORMING_SMOKE: player still spawns on the surface")
+	if terrain.has_method("get_surface_height"):
+		push_error("WORMING_SMOKE: outdoor surface heightfield is still present")
+		quit(1)
+		return
+	if spawn_chunk.find_child("SurfaceWalkCollision", true, false) != null:
+		push_error("WORMING_SMOKE: outdoor surface collision is still present")
+		quit(1)
+		return
+	if spawn_chunk.find_child("StarterCavernFloorCollision", true, false) == null:
+		push_error("WORMING_SMOKE: starter cave floor collision is missing")
+		quit(1)
+		return
+
+	var cave_center: Vector3 = terrain.call("get_spawn_cave_center", 6.0, 6.0)
+	if cave_center.distance_to(player.global_position) < 5.0:
+		push_error("WORMING_SMOKE: player is not standing on the starter cave floor")
 		quit(1)
 		return
 	for height in [0.12, 0.38, 0.70, 0.98]:
@@ -67,9 +91,15 @@ func _run_test() -> void:
 			push_error("WORMING_SMOKE: starter cave does not contain the player capsule")
 			quit(1)
 			return
-	var roof_sample := Vector3(player.global_position.x, surface_y - 7.0, player.global_position.z)
+	var roof_sample := cave_center + Vector3.UP * 4.1
 	if float(terrain.call("_density_at", roof_sample)) <= 0.0:
-		push_error("WORMING_SMOKE: starter cavern roof is open to the surface")
+		push_error("WORMING_SMOKE: starter cave ceiling is missing")
+		quit(1)
+		return
+
+	var terrain_material: StandardMaterial3D = terrain.get("terrain_material")
+	if terrain_material == null or terrain_material.albedo_texture == null or not terrain_material.uv1_triplanar or not terrain_material.uv1_world_triplanar:
+		push_error("WORMING_SMOKE: world-space rock texture is missing")
 		quit(1)
 		return
 
@@ -112,33 +142,32 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	var wall_x := 15.0
-	var wall_z := 18.0
-	var wall_surface_y: float = terrain.call("get_surface_height", wall_x, wall_z)
-	var wall_point := Vector3(wall_x, wall_surface_y - 12.5, wall_z)
-	if float(terrain.call("_density_at", wall_point)) <= 0.0:
-		push_error("WORMING_SMOKE: digging test did not find solid underground rock")
+	var wall_point := Vector3(14.0, -10.0, 14.0)
+	if float(terrain.call("_density_at", wall_point)) <= 0.1:
+		push_error("WORMING_SMOKE: local cave wall is not solid before digging")
 		quit(1)
 		return
 	terrain.call("dig", wall_point, 2.0)
 	if float(terrain.call("_density_at", wall_point)) >= 0.0:
-		push_error("WORMING_SMOKE: underground dig did not remove solid terrain")
+		push_error("WORMING_SMOKE: digging did not remove solid cave rock")
 		quit(1)
 		return
-	var wall_surface_point := Vector3(wall_x, wall_surface_y, wall_z)
-	if float(terrain.call("_density_at", wall_surface_point)) < -0.001:
-		push_error("WORMING_SMOKE: underground dig incorrectly removed the surface")
+	var local_key: Vector2i = terrain.call("_world_to_chunk", wall_point)
+	var local_carves: Dictionary = terrain.get("removed_by_chunk")
+	if not local_carves.has(local_key):
+		push_error("WORMING_SMOKE: dig sphere was not stored in the affected chunk")
 		quit(1)
 		return
-	var removed_spheres: Array[Vector4] = terrain.get("removed_spheres")
-	if terrain.call("_surface_intersects_dig", wall_x, wall_z, wall_surface_y, removed_spheres.back()):
-		push_error("WORMING_SMOKE: underground dig opened a surface hole")
+	for _frame in range(4):
+		await process_frame
+	if not terrain.get("pending_rebuilds").is_empty():
+		push_error("WORMING_SMOKE: queued chunk rebuilds did not drain")
 		quit(1)
 		return
 
 	# Deliberately put the character inside nearby solid rock. Recovery must
 	# find the last safe location or return the player to the starter cavern.
-	var embedded_position := Vector3(6.0, surface_y - 12.5, 18.0)
+	var embedded_position := Vector3(18.0, -10.0, 14.0)
 	if float(terrain.call("_density_at", embedded_position + Vector3(0.0, 0.55, 0.0))) <= 0.0:
 		push_error("WORMING_SMOKE: overlap recovery test position is not solid")
 		quit(1)
@@ -152,7 +181,7 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	print("WORMING_SMOKE_OK: subterranean spawn; moved %.2f units; correct mesh winding; first-person only; safe dig; trapped-player recovery" % moved_distance)
+	print("WORMING_SMOKE_OK: closed cave volume; textured rock; first-person body visible; shadow-free headlamp; moved %.2f units; budgeted digging; trapped-player recovery" % moved_distance)
 	quit(0)
 
 
