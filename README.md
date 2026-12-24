@@ -25,6 +25,7 @@ There are no bot enemies or arena platforms in this prototype.
 | Right mouse | Dig |
 | R | Reload |
 | 1 / 2 / 3 | Select weapon |
+| V | Toggle FPS / third-person worm view |
 | Esc | Release / recapture mouse |
 
 ## Run on Linux
