@@ -103,19 +103,20 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	var underground_point := Vector3(player.global_position.x, surface_y - 10.0, player.global_position.z)
+	var current_surface_y: float = terrain.call("get_surface_height", player.global_position.x, player.global_position.z)
+	var underground_point := Vector3(player.global_position.x, current_surface_y - 10.0, player.global_position.z)
 	terrain.call("dig", underground_point, 2.0)
 	if float(terrain.call("_density_at", underground_point)) >= 0.0:
 		push_error("WORMING_SMOKE: underground dig did not remove solid terrain")
 		quit(1)
 		return
-	var spawn_surface_point := Vector3(player.global_position.x, surface_y, player.global_position.z)
+	var spawn_surface_point := Vector3(player.global_position.x, current_surface_y, player.global_position.z)
 	if float(terrain.call("_density_at", spawn_surface_point)) <= 0.0:
 		push_error("WORMING_SMOKE: underground dig incorrectly removed the surface")
 		quit(1)
 		return
-	var removed_spheres: Array = terrain.get("removed_spheres")
-	if terrain.call("_surface_intersects_dig", player.global_position.x, player.global_position.z, surface_y, removed_spheres.back()):
+	var removed_spheres: Array[Vector4] = terrain.get("removed_spheres")
+	if terrain.call("_surface_intersects_dig", player.global_position.x, player.global_position.z, current_surface_y, removed_spheres.back()):
 		push_error("WORMING_SMOKE: underground dig opened a surface hole")
 		quit(1)
 		return
