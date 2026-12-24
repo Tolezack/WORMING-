@@ -143,9 +143,7 @@ func _build_continuous_body() -> void:
 	body_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	body_mesh.surface_set_material(0, body_material)
 
-	var skin := Skin.new()
-	for i in range(SEGMENTS):
-		skin.add_bind(i, skeleton.get_bone_global_rest(i).affine_inverse())
+	var skin: Skin = skeleton.create_skin_from_rest_transforms()
 
 	body_mesh_instance = MeshInstance3D.new()
 	body_mesh_instance.name = "ContinuousWormBody"
