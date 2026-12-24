@@ -355,11 +355,11 @@ func _emit_triangle(a: Vector3, b: Vector3, c: Vector3, outward: Vector3) -> voi
 	for point in [a, b, c]:
 		vertices.append(point)
 		normals.append(normal)
-		var rock := Color(0.28, 0.27, 0.25)
+		var rock := Color(0.39, 0.36, 0.31)
 		if point.y < -18.0:
-			rock = Color(0.19, 0.20, 0.20)
+			rock = Color(0.29, 0.30, 0.29)
 		elif normal.y > 0.62:
-			rock = Color(0.36, 0.31, 0.25)
+			rock = Color(0.48, 0.41, 0.31)
 		elif normal.y < -0.55:
-			rock = Color(0.16, 0.17, 0.18)
+			rock = Color(0.25, 0.26, 0.27)
 		colors.append(rock)

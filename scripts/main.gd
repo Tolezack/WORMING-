@@ -65,9 +65,9 @@ func _setup_cavern_environment() -> void:
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color(0.035, 0.035, 0.04)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.68, 0.64, 0.57)
-	environment.ambient_light_energy = 1.35
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.ambient_light_color = Color(0.76, 0.72, 0.65)
+	environment.ambient_light_energy = 1.75
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.12, 0.115, 0.105)
 	environment.fog_density = 0.002
@@ -106,6 +106,14 @@ func _setup_cavern_environment() -> void:
 	ceiling_fill.light_energy = 1.8
 	ceiling_fill.omni_range = 30.0
 	add_child(ceiling_fill)
+
+	var floor_fill := OmniLight3D.new()
+	floor_fill.name = "FloorCavernBounce"
+	floor_fill.position = Vector3(0.0, -14.2, 0.0)
+	floor_fill.light_color = Color(1.0, 0.79, 0.58)
+	floor_fill.light_energy = 4.5
+	floor_fill.omni_range = 28.0
+	add_child(floor_fill)
 
 
 func _build_world() -> void:

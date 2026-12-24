@@ -129,6 +129,7 @@ func _physics_process(delta: float) -> void:
 func _update_camera_mode() -> void:
 	if first_person:
 		camera.position = Vector3(0.0, 1.02, -0.88)
+		camera.rotation.x = deg_to_rad(-6.0)
 		weapon_anchor.visible = true
 	else:
 		camera.position = Vector3(0.0, 2.65, 6.4)
