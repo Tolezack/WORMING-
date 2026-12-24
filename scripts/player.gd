@@ -28,6 +28,7 @@ var reloading := false
 var is_dead := false
 var first_person := true
 var spawn_position := Vector3(0.0, -17.0, 0.0)
+var ignore_large_mouse_warp := true
 
 var camera: Camera3D
 var weapon_anchor: Node3D
@@ -53,6 +54,20 @@ func _ready() -> void:
 	rig.set("visual_layer", 2)
 	add_child(rig)
 	rig.call("set_visual_layer", 2)
+
+	# Temporary world-space marker aligned with the player heading.
+	var heading_marker := MeshInstance3D.new()
+	heading_marker.name = "DEBUG_PLAYER_HEADING_MARKER"
+	var heading_mesh := BoxMesh.new()
+	heading_mesh.size = Vector3(2.4, 4.0, 1.2)
+	heading_marker.mesh = heading_mesh
+	heading_marker.position = Vector3(0.0, 0.4, -8.0)
+	heading_marker.layers = 1
+	var heading_material := StandardMaterial3D.new()
+	heading_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	heading_material.albedo_color = Color(0.05, 0.3, 1.0)
+	heading_marker.material_override = heading_material
+	add_child(heading_marker)
 
 	camera = Camera3D.new()
 	camera.name = "WormFPSCamera"
@@ -98,6 +113,12 @@ func _input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		# X11 can emit a large warp delta when the cursor is first captured.
+		# Ignore that single jump so the worm does not spawn looking away.
+		if ignore_large_mouse_warp and event.relative.length() > 80.0:
+			ignore_large_mouse_warp = false
+			return
+		ignore_large_mouse_warp = false
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
 		camera.rotation.x = clampf(camera.rotation.x, deg_to_rad(-82.0), deg_to_rad(65.0))
