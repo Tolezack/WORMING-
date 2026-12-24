@@ -172,10 +172,10 @@ func _inside_ellipsoid(point: Vector3, center: Vector3, radius: Vector3) -> bool
 
 func _inside_entrance_tunnel(point: Vector3, surface: float) -> bool:
 	var depth := surface - point.y
-	if depth < 0.0 or depth > 20.5:
+	if depth < 0.0 or depth > 17.5:
 		return false
 
-	var t := clampf(depth / 20.5, 0.0, 1.0)
+	var t := clampf(depth / 17.5, 0.0, 1.0)
 	var first_x := lerpf(-48.0, -5.0, t) + sin(depth * 0.11) * 2.0
 	var first_z := lerpf(-43.0, -5.0, t) + cos(depth * 0.095) * 1.6
 	if Vector2(point.x - first_x, point.z - first_z).length() < 4.3:
