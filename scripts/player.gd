@@ -128,12 +128,14 @@ func _physics_process(delta: float) -> void:
 
 func _update_camera_mode() -> void:
 	if first_person:
-		camera.position = Vector3(0.0, 1.02, -0.88)
-		camera.rotation.x = deg_to_rad(-11.0)
+		camera.position = Vector3(0.0, 1.45, -0.75)
+		camera.rotation = Vector3.ZERO
 		weapon_anchor.visible = true
 	else:
-		camera.position = Vector3(0.0, 2.65, 6.4)
-		camera.rotation.x = deg_to_rad(-17.0)
+		# Offset from behind and to the side: the worm is seen in profile,
+		# rather than looking straight down its own tail.
+		camera.position = Vector3(4.2, 2.8, 5.0)
+		camera.rotation = Vector3(deg_to_rad(-17.0), deg_to_rad(40.0), 0.0)
 		weapon_anchor.visible = false
 
 
