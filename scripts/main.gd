@@ -168,10 +168,10 @@ func _spawn_player() -> void:
 
 func _spawn_bots() -> void:
 	var positions := [
-		Vector3(-12.0, 9.0, -11.0),
-		Vector3(12.0, 9.0, -11.0),
-		Vector3(-12.0, 9.0, 11.0),
-		Vector3(12.0, 9.0, 11.0)
+		Vector3(-8.0, 9.0, -8.0),
+		Vector3(8.0, 9.0, -8.0),
+		Vector3(-8.0, 9.0, 8.0),
+		Vector3(8.0, 9.0, 8.0)
 	]
 	for i in range(positions.size()):
 		var bot = BOT.new()
