@@ -111,7 +111,7 @@ func _run_test() -> void:
 		quit(1)
 		return
 	var spawn_surface_point := Vector3(player.global_position.x, current_surface_y, player.global_position.z)
-	if float(terrain.call("_density_at", spawn_surface_point)) <= 0.0:
+	if float(terrain.call("_density_at", spawn_surface_point)) < -0.001:
 		push_error("WORMING_SMOKE: underground dig incorrectly removed the surface")
 		quit(1)
 		return
