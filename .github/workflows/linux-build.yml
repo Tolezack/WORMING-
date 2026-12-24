@@ -37,6 +37,17 @@ jobs:
             exit 1
           fi
 
+      - name: Verify player can stand and move
+        shell: bash
+        run: |
+          set -o pipefail
+          godot --headless --path . --script res://tests/physics_smoke.gd 2>&1 | tee /tmp/worming-physics.log
+          if grep -E "SCRIPT ERROR:|Parse Error:|Compile Error:|Failed to load script|WORMING_SMOKE:" /tmp/worming-physics.log; then
+            echo "WORMING physics smoke test failed."
+            exit 1
+          fi
+          grep -q "WORMING_SMOKE_OK:" /tmp/worming-physics.log
+
       - name: Export Linux executable
         run: |
           mkdir -p build

@@ -61,6 +61,12 @@ func set_focus(world_position: Vector3) -> void:
 		return
 	last_focus_chunk = focus_chunk
 
+	# Discard queued chunks that are no longer near the player's new position.
+	for pending_index in range(pending_chunks.size() - 1, -1, -1):
+		var queued_key: Vector2i = pending_chunks[pending_index]
+		if abs(queued_key.x - focus_chunk.x) > LOAD_RADIUS or abs(queued_key.y - focus_chunk.y) > LOAD_RADIUS:
+			pending_chunks.remove_at(pending_index)
+
 	# Keep only chunks near the player; old far chunks are unloaded.
 	for key_variant in chunk_nodes.keys():
 		var key: Vector2i = key_variant
