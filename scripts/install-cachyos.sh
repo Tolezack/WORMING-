@@ -3,7 +3,7 @@ set -euo pipefail
 
 sudo pacman -S --needed \
   base-devel rust pkgconf \
-  libx11 libxtst libxdo \
+  libx11 libxtst \
   libxcb libxcb-randr libxcb-shape libxcb-xfixes \
   libxkbcommon libwayland \
   tesseract
