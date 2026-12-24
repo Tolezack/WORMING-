@@ -108,7 +108,7 @@ func _physics_process(delta: float) -> void:
 			velocity.y = JUMP_VELOCITY
 
 	move_and_slide()
-	rig.set_motion(Vector2(velocity.x, velocity.z).length() / SPEED)
+	rig.call("set_motion", Vector2(velocity.x, velocity.z).length() / SPEED)
 
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_try_fire()
