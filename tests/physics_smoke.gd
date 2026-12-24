@@ -41,10 +41,15 @@ func _run_test() -> void:
 		return
 
 	var start_position: Vector3 = player.global_position
-	Input.action_press("move_forward")
-	for _frame in range(45):
+	print("WORMING_DEBUG before_move=", start_position, " strength_before=", Input.get_action_strength("move_forward"))
+	Input.action_press("move_forward", 1.0)
+	print("WORMING_DEBUG strength_after_press=", Input.get_action_strength("move_forward"), " vector=", Input.get_vector("move_left", "move_right", "move_forward", "move_back"))
+	for frame_index in range(45):
 		await physics_frame
+		if frame_index == 0 or frame_index == 20 or frame_index == 44:
+			print("WORMING_DEBUG frame=", frame_index, " pos=", player.global_position, " velocity=", player.velocity, " strength=", Input.get_action_strength("move_forward"))
 	Input.action_release("move_forward")
+	print("WORMING_DEBUG after_move=", player.global_position)
 
 	var moved_distance := Vector2(
 		player.global_position.x - start_position.x,
