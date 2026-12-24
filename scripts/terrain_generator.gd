@@ -242,6 +242,7 @@ func _build_chunk(chunk_index: Vector3i) -> void:
 
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.roughness = 0.96
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 
@@ -355,11 +356,11 @@ func _emit_triangle(a: Vector3, b: Vector3, c: Vector3, outward: Vector3) -> voi
 	for point in [a, b, c]:
 		vertices.append(point)
 		normals.append(normal)
-		var rock := Color(0.39, 0.36, 0.31)
+		var rock := Color(0.45, 0.41, 0.35)
 		if point.y < -18.0:
-			rock = Color(0.29, 0.30, 0.29)
+			rock = Color(0.34, 0.35, 0.34)
 		elif normal.y > 0.62:
-			rock = Color(0.48, 0.41, 0.31)
+			rock = Color(0.54, 0.46, 0.36)
 		elif normal.y < -0.55:
-			rock = Color(0.25, 0.26, 0.27)
+			rock = Color(0.31, 0.32, 0.33)
 		colors.append(rock)
