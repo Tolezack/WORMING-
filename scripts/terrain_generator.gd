@@ -12,14 +12,19 @@ const CHUNK_WORLD_SIZE := float(CELLS_PER_CHUNK) * STEP
 const LOAD_RADIUS := 2
 const UNLOAD_RADIUS := 3
 const SPAWN_CAVE_CENTER := Vector2(6.0, 6.0)
-const SPAWN_CAVE_DEPTH := 12.5
+const SPAWN_CAVE_HEIGHT := -10.0
 const SPAWN_CAVE_HALF_WIDTH := 5.5
 const SPAWN_CAVE_HALF_HEIGHT := 3.6
 const SPAWN_CAVE_FLOOR_DEPTH := 1.7
 const SPAWN_TUNNEL_LENGTH := 24.0
 const SPAWN_TUNNEL_RADIUS := 1.65
 const SPAWN_SAFE_RADIUS := 16.0
-const CAVE_START_DEPTH := 9.0
+const WORLD_WIDTH := float(CHUNKS_X) * CHUNK_WORLD_SIZE
+const WORLD_DEPTH := float(CHUNKS_Z) * CHUNK_WORLD_SIZE
+const WORLD_BOTTOM := ORIGIN.y
+const WORLD_TOP := ORIGIN.y + float(CELLS_Y) * STEP
+const WORLD_EDGE_MARGIN := 6.0
+const MAX_LOCAL_DIG_SPHERES := 24
 
 const TERRAIN_CHUNK_SCRIPT = preload("res://scripts/terrain_chunk.gd")
 const CORNERS := [
@@ -33,17 +38,15 @@ const TETRAHEDRA := [
 	[0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6]
 ]
 
-var height_noise := FastNoiseLite.new()
-var detail_noise := FastNoiseLite.new()
 var cave_tunnel_noise := FastNoiseLite.new()
 var cave_cross_noise := FastNoiseLite.new()
 var cave_chamber_noise := FastNoiseLite.new()
 
 var chunk_nodes: Dictionary = {}
 var removed_spheres: Array[Vector4] = []
+var removed_by_chunk: Dictionary = {}
 var pending_chunks: Array[Vector2i] = []
 var pending_rebuilds: Array[Vector2i] = []
-var rebuild_batch_scheduled := false
 var last_focus_chunk := Vector2i(-999, -999)
 var focus_position := Vector3.ZERO
 var terrain_material: StandardMaterial3D
@@ -52,17 +55,63 @@ var terrain_material: StandardMaterial3D
 func generate(world_seed: int = 20261224) -> void:
 	_setup_noise(world_seed)
 	terrain_material = StandardMaterial3D.new()
+	terrain_material.albedo_texture = _make_rock_texture()
+	terrain_material.albedo_color = Color(0.88, 0.85, 0.78, 1.0)
 	terrain_material.vertex_color_use_as_albedo = true
-	terrain_material.roughness = 0.96
+	terrain_material.roughness = 0.94
 	terrain_material.cull_mode = BaseMaterial3D.CULL_BACK
+	terrain_material.uv1_triplanar = true
+	terrain_material.uv1_world_triplanar = true
+	terrain_material.uv1_scale = Vector3(0.28, 0.28, 0.28)
+	terrain_material.uv1_triplanar_sharpness = 4.0
+	terrain_material.texture_repeat = BaseMaterial3D.TEXTURE_REPEAT_ENABLED
+	terrain_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 
 func _process(_delta: float) -> void:
+	# Rebuild at most one edited chunk per frame. Holding the dig button can
+	# no longer rebuild several full 3D meshes in the same frame.
+	if not pending_rebuilds.is_empty():
+		var rebuild_key: Vector2i = pending_rebuilds.pop_front()
+		if chunk_nodes.has(rebuild_key):
+			_build_chunk(rebuild_key.x, rebuild_key.y)
+		if pending_rebuilds.is_empty():
+			_recover_players_after_edit()
+		return
+
 	if pending_chunks.is_empty():
 		return
 	var key: Vector2i = pending_chunks.pop_front()
 	if not chunk_nodes.has(key):
 		_build_chunk(key.x, key.y)
+
+
+func _recover_players_after_edit() -> void:
+	for player_node in get_tree().get_nodes_in_group("terrain_players"):
+		if is_instance_valid(player_node) and player_node.has_method("recover_from_terrain_edit"):
+			player_node.call_deferred("recover_from_terrain_edit")
+
+
+func _make_rock_texture() -> Texture2D:
+	# A small seamless rock tile generated once and projected in world-space
+	# triplanar mode so adjacent chunks have no visible texture seams.
+	const TEXTURE_SIZE := 128
+	var image := Image.create(TEXTURE_SIZE, TEXTURE_SIZE, false, Image.FORMAT_RGB8)
+
+	for y in range(TEXTURE_SIZE):
+		for x in range(TEXTURE_SIZE):
+			var u := float(x) / float(TEXTURE_SIZE)
+			var v := float(y) / float(TEXTURE_SIZE)
+			var broad := (
+				sin(TAU * (u * 3.0 + sin(TAU * v * 2.0) * 0.16)) * 0.5
+				+ cos(TAU * (v * 3.0 + sin(TAU * u * 2.0) * 0.14)) * 0.5
+			)
+			var grain := sin(TAU * (u * 19.0 + v * 11.0)) * cos(TAU * (v * 17.0 - u * 7.0))
+			var pores := sin(TAU * (u * 43.0 + v * 29.0)) * cos(TAU * (v * 37.0 - u * 23.0))
+			var shade := clampf(0.53 + broad * 0.13 + grain * 0.09 + pores * 0.045, 0.24, 0.82)
+			image.set_pixel(x, y, Color(shade * 1.02, shade, shade * 0.92, 1.0))
+
+	return ImageTexture.create_from_image(image)
 
 
 func set_focus(world_position: Vector3) -> void:
@@ -108,19 +157,6 @@ func _world_to_chunk(world_position: Vector3) -> Vector2i:
 
 
 func _setup_noise(world_seed: int) -> void:
-	height_noise.seed = world_seed
-	height_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	height_noise.frequency = 0.022
-	height_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	height_noise.fractal_octaves = 4
-	height_noise.fractal_gain = 0.48
-
-	detail_noise.seed = world_seed + 31
-	detail_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	detail_noise.frequency = 0.075
-	detail_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	detail_noise.fractal_octaves = 3
-
 	cave_tunnel_noise.seed = world_seed + 91
 	cave_tunnel_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	cave_tunnel_noise.frequency = 0.034
@@ -140,12 +176,8 @@ func _setup_noise(world_seed: int) -> void:
 	cave_chamber_noise.fractal_octaves = 2
 
 
-func get_surface_height(x: float, z: float) -> float:
-	return 5.5 + height_noise.get_noise_2d(x, z) * 3.6 + detail_noise.get_noise_2d(x, z) * 1.05
-
-
 func get_spawn_cave_center(x: float, z: float) -> Vector3:
-	return Vector3(x, get_surface_height(x, z) - SPAWN_CAVE_DEPTH, z)
+	return Vector3(x, SPAWN_CAVE_HEIGHT, z)
 
 
 func get_spawn_cave_floor_y(x: float, z: float) -> float:
@@ -160,13 +192,28 @@ func _grid_position(gx: int, gy: int, gz: int) -> Vector3:
 	return ORIGIN + Vector3(float(gx), float(gy), float(gz)) * STEP
 
 
-func _density_at(point: Vector3) -> float:
-	var surface_y: float = get_surface_height(point.x, point.z)
-	var density: float = surface_y - point.y
-	var cover_depth: float = surface_y - point.y
+func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> float:
+	# There is no top terrain plane or outdoor surface in this world. The
+	# volume is solid rock, and the 3D-noise field cuts the cave network through it.
+	var tunnel_a: float = cave_tunnel_noise.get_noise_3d(point.x, point.y, point.z)
+	var tunnel_b: float = cave_cross_noise.get_noise_3d(point.x, point.y, point.z)
+	var chamber_value: float = cave_chamber_noise.get_noise_3d(point.x, point.y, point.z)
 
-	# Carve a real starter chamber beneath the surface. The player is
-	# spawned on its floor, not above ground or inside solid rock.
+	# Chamber noise widens existing tunnels instead of producing isolated holes.
+	var chamber_strength := clampf((chamber_value + 0.05) / 0.85, 0.0, 1.0)
+	var tunnel_width := lerpf(0.13, 0.23, chamber_strength)
+	var density: float = (maxf(absf(tunnel_a), absf(tunnel_b)) - tunnel_width) * 10.0
+
+	# Close the outer boundary of the playable rock volume. This is a world
+	# limit, not a walkable surface: caves cannot leak into the void at chunk edges.
+	var edge_x := minf(point.x - ORIGIN.x, ORIGIN.x + WORLD_WIDTH - point.x)
+	var edge_z := minf(point.z - ORIGIN.z, ORIGIN.z + WORLD_DEPTH - point.z)
+	var edge_y := minf(point.y - WORLD_BOTTOM, WORLD_TOP - point.y)
+	var edge_distance := minf(minf(edge_x, edge_z), edge_y)
+	var boundary_field := (WORLD_EDGE_MARGIN - edge_distance) * 2.5
+	density = maxf(density, boundary_field)
+
+	# The starter chamber and its exit tunnel are guaranteed to exist.
 	var spawn_center := get_spawn_cave_center(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
 	var chamber_local := Vector3(
 		(point.x - spawn_center.x) / SPAWN_CAVE_HALF_WIDTH,
@@ -178,41 +225,27 @@ func _density_at(point: Vector3) -> float:
 	var chamber_field := maxf(ellipsoid_field, floor_field)
 	density = minf(density, chamber_field)
 
-	# A short tunnel leaves the starter chamber and leads toward the natural
-	# cave region, while remaining wide enough for the player to move through.
 	var tunnel_start_x := spawn_center.x + SPAWN_CAVE_HALF_WIDTH * 0.72
 	var tunnel_end_x := spawn_center.x + SPAWN_TUNNEL_LENGTH
 	if point.x >= tunnel_start_x and point.x <= tunnel_end_x:
 		var nearest_tunnel_x := clampf(point.x, tunnel_start_x, tunnel_end_x)
 		var tunnel_center := Vector3(nearest_tunnel_x, spawn_center.y, spawn_center.z)
-		var tunnel_field := point.distance_to(tunnel_center) - SPAWN_TUNNEL_RADIUS
-		density = minf(density, tunnel_field)
+		var starter_tunnel_field := point.distance_to(tunnel_center) - SPAWN_TUNNEL_RADIUS
+		density = minf(density, starter_tunnel_field)
 
-	# Natural 3D-noise caves begin deep below ground and stay outside the
-	# protected starter area; the chamber and its exit are explicit geometry.
+	# Keep a small solid buffer around spawn so the generated noise cannot
+	# merge random pockets into the starter room.
 	var spawn_distance := Vector2(
 		point.x - SPAWN_CAVE_CENTER.x,
 		point.z - SPAWN_CAVE_CENTER.y
 	).length()
-	if (
-		cover_depth > CAVE_START_DEPTH
-		and point.y > ORIGIN.y + 4.0
-		and spawn_distance > SPAWN_SAFE_RADIUS
-	):
-		var tunnel_a: float = cave_tunnel_noise.get_noise_3d(point.x, point.y, point.z)
-		var tunnel_b: float = cave_cross_noise.get_noise_3d(point.x, point.y, point.z)
-		var chamber_value: float = cave_chamber_noise.get_noise_3d(point.x, point.y, point.z)
+	if spawn_distance > SPAWN_SAFE_RADIUS:
+		density = minf(density, (maxf(absf(tunnel_a), absf(tunnel_b)) - tunnel_width) * 10.0)
 
-		# Chamber noise widens existing tunnel paths; it no longer creates
-		# isolated air pockets disconnected from the cave network.
-		var chamber_strength := clampf((chamber_value - 0.05) / 0.80, 0.0, 1.0)
-		var tunnel_width := lerpf(0.12, 0.19, chamber_strength)
-		var cave_field: float = (maxf(absf(tunnel_a), absf(tunnel_b)) - tunnel_width) * 10.0
-		density = minf(density, cave_field)
-
-	# Digging is a separate local subtraction and never changes the solid
-	# surface elsewhere in the map.
-	for removed in removed_spheres:
+	var dig_list: Array = removed_spheres
+	if chunk_key.x >= 0 and chunk_key.y >= 0:
+		dig_list = removed_by_chunk.get(chunk_key, [])
+	for removed in dig_list:
 		var center := Vector3(removed.x, removed.y, removed.z)
 		var carve_distance: float = point.distance_to(center) - removed.w
 		density = minf(density, carve_distance)
@@ -222,15 +255,14 @@ func _density_at(point: Vector3) -> float:
 
 func dig(world_position: Vector3, radius: float = 2.6) -> void:
 	var safe_radius: float = clampf(radius, 1.25, 5.0)
-	removed_spheres.append(Vector4(world_position.x, world_position.y, world_position.z, safe_radius))
+	var sphere := Vector4(world_position.x, world_position.y, world_position.z, safe_radius)
+	removed_spheres.append(sphere)
 
 	var chunk_x := floori((world_position.x - ORIGIN.x) / CHUNK_WORLD_SIZE)
 	var chunk_z := floori((world_position.z - ORIGIN.z) / CHUNK_WORLD_SIZE)
 	for x in range(maxi(0, chunk_x - 1), mini(CHUNKS_X - 1, chunk_x + 1) + 1):
 		for z in range(maxi(0, chunk_z - 1), mini(CHUNKS_Z - 1, chunk_z + 1) + 1):
 			var key := Vector2i(x, z)
-			if not chunk_nodes.has(key):
-				continue
 			var chunk_origin := Vector3(
 				ORIGIN.x + float(x) * CHUNK_WORLD_SIZE,
 				ORIGIN.y,
@@ -238,38 +270,45 @@ func dig(world_position: Vector3, radius: float = 2.6) -> void:
 			)
 			var nearest := Vector3(
 				clampf(world_position.x, chunk_origin.x, chunk_origin.x + CHUNK_WORLD_SIZE),
-				clampf(world_position.y, ORIGIN.y, ORIGIN.y + float(CELLS_Y) * STEP),
+				clampf(world_position.y, ORIGIN.y, WORLD_TOP),
 				clampf(world_position.z, chunk_origin.z, chunk_origin.z + CHUNK_WORLD_SIZE)
 			)
-			if nearest.distance_to(world_position) <= safe_radius + STEP:
-				if not pending_rebuilds.has(key):
-					pending_rebuilds.append(key)
+			if nearest.distance_to(world_position) > safe_radius + STEP:
+				continue
 
-	if not pending_rebuilds.is_empty() and not rebuild_batch_scheduled:
-		rebuild_batch_scheduled = true
-		call_deferred("_apply_pending_rebuilds")
+			_store_dig_for_chunk(key, sphere)
+			if chunk_nodes.has(key) and not pending_rebuilds.has(key):
+				pending_rebuilds.append(key)
 
 
-func _apply_pending_rebuilds() -> void:
-	rebuild_batch_scheduled = false
-	var chunks_to_rebuild := pending_rebuilds.duplicate()
-	pending_rebuilds.clear()
+func _store_dig_for_chunk(key: Vector2i, sphere: Vector4) -> void:
+	var local_spheres: Array = removed_by_chunk.get(key, [])
+	var new_center := Vector3(sphere.x, sphere.y, sphere.z)
 
-	# Chunk colliders are replaced while outside the physics callback. This
-	# prevents a half-updated physics space when the player digs while moving.
-	for key in chunks_to_rebuild:
-		if chunk_nodes.has(key):
-			_build_chunk(key.x, key.y)
+	# Merge tightly overlapping cuts locally. This keeps density evaluation
+	# bounded after long digging sessions without merging distant tunnels.
+	for index in range(local_spheres.size()):
+		var old: Vector4 = local_spheres[index]
+		var old_center := Vector3(old.x, old.y, old.z)
+		var distance := old_center.distance_to(new_center)
+		if distance < minf(old.w, sphere.w) * 0.65:
+			var merged_center := old_center.lerp(new_center, 0.5)
+			var merged_radius := clampf(maxf(old.w, sphere.w, distance * 0.5 + minf(old.w, sphere.w) * 0.8), 1.25, 6.5)
+			local_spheres[index] = Vector4(merged_center.x, merged_center.y, merged_center.z, merged_radius)
+			removed_by_chunk[key] = local_spheres
+			return
 
-	# If an edited wall intersects a player capsule, let the player relocate
-	# to the nearest free point instead of remaining embedded in terrain.
-	for player_node in get_tree().get_nodes_in_group("terrain_players"):
-		if is_instance_valid(player_node) and player_node.has_method("recover_from_terrain_edit"):
-			player_node.call_deferred("recover_from_terrain_edit")
-
-	if not pending_rebuilds.is_empty() and not rebuild_batch_scheduled:
-		rebuild_batch_scheduled = true
-		call_deferred("_apply_pending_rebuilds")
+	if local_spheres.size() >= MAX_LOCAL_DIG_SPHERES:
+		# Fold the oldest two spheres together before adding another one.
+		var first: Vector4 = local_spheres.pop_front()
+		var second: Vector4 = local_spheres.pop_front()
+		var first_center := Vector3(first.x, first.y, first.z)
+		var second_center := Vector3(second.x, second.y, second.z)
+		var combined_center := first_center.lerp(second_center, 0.5)
+		var combined_radius := clampf(first_center.distance_to(second_center) * 0.5 + maxf(first.w, second.w), 1.25, 7.0)
+		local_spheres.push_front(Vector4(combined_center.x, combined_center.y, combined_center.z, combined_radius))
+	local_spheres.append(sphere)
+	removed_by_chunk[key] = local_spheres
 
 
 func _surface_intersects_dig(world_x: float, world_z: float, surface_y: float, removed: Vector4) -> bool:
@@ -304,7 +343,7 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 					y,
 					chunk_z * CELLS_PER_CHUNK + z
 				)
-				row.append(_density_at(point))
+				row.append(_density_at(point, Vector2i(chunk_x, chunk_z)))
 			plane.append(row)
 		samples.append(plane)
 
@@ -334,6 +373,8 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	if vertices.is_empty():
 		return
 
+	_smooth_shared_vertex_normals(vertices, normals)
+
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -355,25 +396,18 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	var visual := MeshInstance3D.new()
 	visual.name = "TerrainMesh"
 	visual.mesh = mesh
-	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	chunk.add_child(visual)
 
-	# Keep only underground triangles in the concave collider.
-	# The top surface is handled by the heightfield below; colliding both
-	# representations at once creates a snagging duplicate surface.
+	# Every generated triangle is a cave wall, floor or ceiling. There is
+	# no surface-height collision; use the complete cave shell instead.
 	var cave_faces := PackedVector3Array()
 	for vertex_index in range(0, vertices.size(), 3):
-		var world_a: Vector3 = vertices[vertex_index] + chunk_origin
-		var world_b: Vector3 = vertices[vertex_index + 1] + chunk_origin
-		var world_c: Vector3 = vertices[vertex_index + 2] + chunk_origin
-		var center := (world_a + world_b + world_c) / 3.0
-		var depth: float = get_surface_height(center.x, center.z) - center.y
-		if depth > 1.25:
-			# Physics face normals must point from solid rock into cave air.
-			# Rendering uses the opposite geometric winding convention.
-			cave_faces.append(vertices[vertex_index])
-			cave_faces.append(vertices[vertex_index + 2])
-			cave_faces.append(vertices[vertex_index + 1])
+		# Reverse the visual winding for the collision shell so its faces
+		# point from solid rock into the walkable cave air.
+		cave_faces.append(vertices[vertex_index])
+		cave_faces.append(vertices[vertex_index + 2])
+		cave_faces.append(vertices[vertex_index + 1])
 
 	if not cave_faces.is_empty():
 		var concave := ConcavePolygonShape3D.new()
@@ -384,38 +418,8 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 		collision.shape = concave
 		chunk.add_child(collision)
 
-	# Stable walkable ground: a 1-unit heightfield is layered over the
-	# volumetric mesh. NAN vertices are removed when the player digs.
-	var height_map := HeightMapShape3D.new()
-	height_map.map_width = CELLS_PER_CHUNK * 2 + 1
-	height_map.map_depth = CELLS_PER_CHUNK * 2 + 1
-	var height_data := PackedFloat32Array()
-	for map_z in range(height_map.map_depth):
-		for map_x in range(height_map.map_width):
-			var world_x: float = chunk_origin.x + float(map_x)
-			var world_z: float = chunk_origin.z + float(map_z)
-			var surface_height: float = get_surface_height(world_x, world_z)
-			var is_dug := false
-			for removed in removed_spheres:
-				if _surface_intersects_dig(world_x, world_z, surface_height, removed):
-					is_dug = true
-					break
-			if is_dug:
-				height_data.append(NAN)
-			else:
-				height_data.append(surface_height - chunk_origin.y)
-	height_map.map_data = height_data
-
-	var walk_collision := CollisionShape3D.new()
-	walk_collision.name = "SurfaceWalkCollision"
-	walk_collision.shape = height_map
-	walk_collision.position = Vector3(
-		CHUNK_WORLD_SIZE * 0.5,
-		0.0,
-		CHUNK_WORLD_SIZE * 0.5
-	)
-	chunk.add_child(walk_collision)
-
+	# Only the starter chamber has a dedicated flat floor patch. Everywhere
+	# else uses the same editable 3D cave shell for floors, walls and ceiling.
 	_add_spawn_cavern_floor_collision(chunk, chunk_origin)
 
 	add_child(chunk)
@@ -451,7 +455,9 @@ func _add_spawn_cavern_floor_collision(chunk: StaticBody3D, chunk_origin: Vector
 			var inside_floor := Vector2(world_x - center.x, world_z - center.z).length() <= floor_radius
 			var is_dug := false
 			if inside_floor:
-				for removed in removed_spheres:
+				var local_key := _world_to_chunk(center)
+				var local_spheres: Array = removed_by_chunk.get(local_key, [])
+				for removed in local_spheres:
 					if _surface_intersects_dig(world_x, world_z, floor_y, removed):
 						is_dug = true
 						break
@@ -470,6 +476,21 @@ func _add_spawn_cavern_floor_collision(chunk: StaticBody3D, chunk_origin: Vector
 		center.z - chunk_origin.z
 	)
 	chunk.add_child(floor_collision)
+
+
+func _smooth_shared_vertex_normals(vertices: PackedVector3Array, normals: PackedVector3Array) -> void:
+	var normal_sums: Dictionary = {}
+	for index in range(vertices.size()):
+		var point: Vector3 = vertices[index]
+		var key := Vector3i(roundi(point.x * 1000.0), roundi(point.y * 1000.0), roundi(point.z * 1000.0))
+		var accumulated: Vector3 = normal_sums.get(key, Vector3.ZERO)
+		normal_sums[key] = accumulated + normals[index]
+
+	for index in range(vertices.size()):
+		var point: Vector3 = vertices[index]
+		var key := Vector3i(roundi(point.x * 1000.0), roundi(point.y * 1000.0), roundi(point.z * 1000.0))
+		var average: Vector3 = normal_sums.get(key, normals[index])
+		normals[index] = average.normalized()
 
 
 func _polygonize_tetra(
@@ -562,17 +583,6 @@ func _emit_triangle(
 	normals.append(outward_normal)
 	normals.append(outward_normal)
 	normals.append(outward_normal)
-	colors.append(_surface_color(a))
-	colors.append(_surface_color(b))
-	colors.append(_surface_color(c))
-
-
-func _surface_color(world_point: Vector3) -> Color:
-	var depth: float = get_surface_height(world_point.x, world_point.z) - world_point.y
-	if world_point.y < -18.0:
-		return Color(0.19, 0.20, 0.22)
-	if depth > 16.0:
-		return Color(0.25, 0.23, 0.22)
-	if depth > 1.8:
-		return Color(0.39, 0.27, 0.17)
-	return Color(0.31, 0.42, 0.22)
+	colors.append(Color.WHITE)
+	colors.append(Color.WHITE)
+	colors.append(Color.WHITE)
