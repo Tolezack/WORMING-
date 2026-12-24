@@ -11,7 +11,12 @@ const ORIGIN := Vector3(-80.0, -36.0, -80.0)
 const CHUNK_WORLD_SIZE := float(CELLS_PER_CHUNK) * STEP
 const LOAD_RADIUS := 2
 const UNLOAD_RADIUS := 3
-const SPAWN_SAFE_CENTER := Vector2(6.0, 6.0)
+const SPAWN_CAVE_CENTER := Vector2(6.0, 6.0)
+const SPAWN_CAVE_DEPTH := 12.5
+const SPAWN_CAVE_HALF_WIDTH := 5.5
+const SPAWN_CAVE_HALF_HEIGHT := 3.6
+const SPAWN_TUNNEL_LENGTH := 24.0
+const SPAWN_TUNNEL_RADIUS := 1.65
 const SPAWN_SAFE_RADIUS := 16.0
 const CAVE_START_DEPTH := 9.0
 
@@ -36,6 +41,8 @@ var cave_chamber_noise := FastNoiseLite.new()
 var chunk_nodes: Dictionary = {}
 var removed_spheres: Array[Vector4] = []
 var pending_chunks: Array[Vector2i] = []
+var pending_rebuilds: Array[Vector2i] = []
+var rebuild_batch_scheduled := false
 var last_focus_chunk := Vector2i(-999, -999)
 var focus_position := Vector3.ZERO
 var terrain_material: StandardMaterial3D
@@ -136,6 +143,15 @@ func get_surface_height(x: float, z: float) -> float:
 	return 5.5 + height_noise.get_noise_2d(x, z) * 3.6 + detail_noise.get_noise_2d(x, z) * 1.05
 
 
+func get_spawn_cave_center(x: float, z: float) -> Vector3:
+	return Vector3(x, get_surface_height(x, z) - SPAWN_CAVE_DEPTH, z)
+
+
+func get_spawn_position(x: float, z: float) -> Vector3:
+	var center := get_spawn_cave_center(x, z)
+	return Vector3(x, center.y - SPAWN_CAVE_HALF_HEIGHT + 0.18, z)
+
+
 func _grid_position(gx: int, gy: int, gz: int) -> Vector3:
 	return ORIGIN + Vector3(float(gx), float(gy), float(gz)) * STEP
 
@@ -145,11 +161,32 @@ func _density_at(point: Vector3) -> float:
 	var density: float = surface_y - point.y
 	var cover_depth: float = surface_y - point.y
 
-	# Keep a large, fully solid starting area around the spawn point.
-	# Caves only begin deep underground and are carved as connected tubes.
+	# Carve a real starter chamber beneath the surface. The player is
+	# spawned on its floor, not above ground or inside solid rock.
+	var spawn_center := get_spawn_cave_center(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
+	var chamber_local := Vector3(
+		(point.x - spawn_center.x) / SPAWN_CAVE_HALF_WIDTH,
+		(point.y - spawn_center.y) / SPAWN_CAVE_HALF_HEIGHT,
+		(point.z - spawn_center.z) / SPAWN_CAVE_HALF_WIDTH
+	)
+	var chamber_field := (chamber_local.length() - 1.0) * SPAWN_CAVE_HALF_HEIGHT
+	density = minf(density, chamber_field)
+
+	# A short tunnel leaves the starter chamber and leads toward the natural
+	# cave region, while remaining wide enough for the player to move through.
+	var tunnel_start_x := spawn_center.x + SPAWN_CAVE_HALF_WIDTH * 0.72
+	var tunnel_end_x := spawn_center.x + SPAWN_TUNNEL_LENGTH
+	if point.x >= tunnel_start_x and point.x <= tunnel_end_x:
+		var nearest_tunnel_x := clampf(point.x, tunnel_start_x, tunnel_end_x)
+		var tunnel_center := Vector3(nearest_tunnel_x, spawn_center.y, spawn_center.z)
+		var tunnel_field := point.distance_to(tunnel_center) - SPAWN_TUNNEL_RADIUS
+		density = minf(density, tunnel_field)
+
+	# Natural 3D-noise caves begin deep below ground and stay outside the
+	# protected starter area; the chamber and its exit are explicit geometry.
 	var spawn_distance := Vector2(
-		point.x - SPAWN_SAFE_CENTER.x,
-		point.z - SPAWN_SAFE_CENTER.y
+		point.x - SPAWN_CAVE_CENTER.x,
+		point.z - SPAWN_CAVE_CENTER.y
 	).length()
 	if (
 		cover_depth > CAVE_START_DEPTH
@@ -199,7 +236,34 @@ func dig(world_position: Vector3, radius: float = 2.6) -> void:
 				clampf(world_position.z, chunk_origin.z, chunk_origin.z + CHUNK_WORLD_SIZE)
 			)
 			if nearest.distance_to(world_position) <= safe_radius + STEP:
-				_build_chunk(x, z)
+				if not pending_rebuilds.has(key):
+					pending_rebuilds.append(key)
+
+	if not pending_rebuilds.is_empty() and not rebuild_batch_scheduled:
+		rebuild_batch_scheduled = true
+		call_deferred("_apply_pending_rebuilds")
+
+
+func _apply_pending_rebuilds() -> void:
+	rebuild_batch_scheduled = false
+	var chunks_to_rebuild := pending_rebuilds.duplicate()
+	pending_rebuilds.clear()
+
+	# Chunk colliders are replaced while outside the physics callback. This
+	# prevents a half-updated physics space when the player digs while moving.
+	for key in chunks_to_rebuild:
+		if chunk_nodes.has(key):
+			_build_chunk(key.x, key.y)
+
+	# If an edited wall intersects a player capsule, let the player relocate
+	# to the nearest free point instead of remaining embedded in terrain.
+	for player_node in get_tree().get_nodes_in_group("terrain_players"):
+		if is_instance_valid(player_node) and player_node.has_method("recover_from_terrain_edit"):
+			player_node.call_deferred("recover_from_terrain_edit")
+
+	if not pending_rebuilds.is_empty() and not rebuild_batch_scheduled:
+		rebuild_batch_scheduled = true
+		call_deferred("_apply_pending_rebuilds")
 
 
 func _surface_intersects_dig(world_x: float, world_z: float, surface_y: float, removed: Vector4) -> bool:
@@ -214,7 +278,7 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	var old_chunk = chunk_nodes.get(key)
 	if is_instance_valid(old_chunk):
 		remove_child(old_chunk)
-		old_chunk.queue_free()
+		old_chunk.free()
 	chunk_nodes.erase(key)
 
 	var chunk_origin := Vector3(
