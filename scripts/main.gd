@@ -5,7 +5,7 @@ const TERRAIN = preload("res://scripts/terrain_generator.gd")
 const PLAYER = preload("res://scripts/player.gd")
 const BOT = preload("res://scripts/bot.gd")
 
-var player: CharacterBody3D
+var player
 var health_label: Label
 var ammo_label: Label
 var score_label: Label
@@ -83,7 +83,7 @@ func _setup_environment() -> void:
 
 
 func _build_arena() -> void:
-	var terrain: Node3D = TERRAIN.new()
+	var terrain = TERRAIN.new()
 	terrain.name = "Noise3D_Cavern_Arena"
 	add_child(terrain)
 	terrain.generate(20261224)
@@ -174,7 +174,7 @@ func _spawn_bots() -> void:
 		Vector3(12.0, 9.0, 11.0)
 	]
 	for i in range(positions.size()):
-		var bot: CharacterBody3D = BOT.new()
+		var bot = BOT.new()
 		bot.position = positions[i]
 		add_child(bot)
 		bot.set_target(player)
