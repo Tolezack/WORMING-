@@ -61,31 +61,16 @@ func _add_mouse_action(action_name: String, button: MouseButton) -> void:
 func _setup_environment() -> void:
 	var environment_node := WorldEnvironment.new()
 	var environment := Environment.new()
-	environment.background_mode = Environment.BG_SKY
-
-	var sky := Sky.new()
-	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color(0.075, 0.12, 0.20)
-	sky_material.sky_horizon_color = Color(0.36, 0.31, 0.25)
-	sky_material.ground_bottom_color = Color(0.035, 0.03, 0.025)
-	sky_material.ground_horizon_color = Color(0.22, 0.17, 0.12)
-	sky.sky_material = sky_material
-	environment.sky = sky
+	# A closed cave world has no sun or outdoor sky. Low, stable ambient light
+	# prevents completely black shadows; the player's headlamp provides direction.
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.012, 0.016, 0.023, 1.0)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.57, 0.59, 0.61)
-	environment.ambient_light_energy = 0.55
+	environment.ambient_light_color = Color(0.38, 0.42, 0.48)
+	environment.ambient_light_energy = 0.34
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment_node.environment = environment
 	add_child(environment_node)
-
-	var sunlight := DirectionalLight3D.new()
-	sunlight.name = "CavernEntranceSunlight"
-	sunlight.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
-	sunlight.light_color = Color(1.0, 0.82, 0.63)
-	sunlight.light_energy = 1.0
-	sunlight.shadow_enabled = true
-	sunlight.directional_shadow_max_distance = 90.0
-	add_child(sunlight)
 
 
 func _build_world() -> void:
