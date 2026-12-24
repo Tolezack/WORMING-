@@ -194,7 +194,7 @@ func _recover_from_terrain_overlap() -> void:
 		return
 
 	for lift in [0.18, 0.45, 0.75, 1.05, 1.35, 1.65]:
-		var spawn_candidate := spawn_position + Vector3.UP * lift
+		var spawn_candidate: Vector3 = spawn_position + Vector3.UP * float(lift)
 		if is_capsule_position_clear(spawn_candidate):
 			_apply_recovery_position(spawn_candidate)
 			return
