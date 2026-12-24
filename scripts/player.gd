@@ -45,11 +45,11 @@ func _ready() -> void:
 	add_child(collision)
 
 	rig = WORM_RIG.new()
-	rig.body_color = Color(0.23, 0.72, 0.29)
-	rig.visual_layer = 2
+	rig.set("body_color", Color(0.23, 0.72, 0.29))
+	rig.set("visual_layer", 2)
 	rig.position = Vector3.ZERO
 	add_child(rig)
-	rig.set_visual_layer(2)
+	rig.call("set_visual_layer", 2)
 
 	camera = Camera3D.new()
 	camera.name = "FirstPersonCamera"
@@ -166,7 +166,7 @@ func reload_weapon() -> void:
 		return
 	var weapon: Dictionary = WEAPONS[current_weapon]
 	var magazine_size := int(weapon["mag"])
-	var missing := magazine_size - ammo[current_weapon]
+	var missing: int = magazine_size - int(ammo[current_weapon])
 	if missing <= 0 or reserve_ammo[current_weapon] <= 0:
 		return
 	reloading = true
@@ -175,7 +175,7 @@ func reload_weapon() -> void:
 
 func _finish_reload() -> void:
 	var magazine_size := int(WEAPONS[current_weapon]["mag"])
-	var amount := mini(magazine_size - ammo[current_weapon], reserve_ammo[current_weapon])
+	var amount: int = mini(magazine_size - int(ammo[current_weapon]), int(reserve_ammo[current_weapon]))
 	ammo[current_weapon] += amount
 	reserve_ammo[current_weapon] -= amount
 	reloading = false
