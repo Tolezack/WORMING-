@@ -1,11 +1,17 @@
 extends Node3D
-## Large noise-built landscape with a carved 3D cave network and diggable rock.
-## Cave openings belong to the map volume, never to the worm rig.
+## Large noise-built landscape split into rebuildable chunks.
+## Digging only regenerates the chunks touched by the shovel hit.
 
 const STEP := 2.0
 const CELLS_X := 64
 const CELLS_Y := 28
 const CELLS_Z := 64
+const CHUNK_SIZE_X := 16
+const CHUNK_SIZE_Y := 14
+const CHUNK_SIZE_Z := 16
+const CHUNKS_X := 4
+const CHUNKS_Y := 2
+const CHUNKS_Z := 4
 const ORIGIN := Vector3(-64.0, -36.0, -64.0)
 
 const CORNERS := [
@@ -29,18 +35,17 @@ var density_samples: Array = []
 var vertices := PackedVector3Array()
 var normals := PackedVector3Array()
 var colors := PackedColorArray()
-var terrain_visual: MeshInstance3D
-var terrain_body: StaticBody3D
+var chunk_visuals: Dictionary = {}
+var chunk_bodies: Dictionary = {}
 var world_seed := 20261224
 
 
 func generate(seed_value: int = 20261224) -> void:
 	world_seed = seed_value
 	_configure_noise()
-	vertices.clear()
-	normals.clear()
-	colors.clear()
 	density_samples.clear()
+	chunk_visuals.clear()
+	chunk_bodies.clear()
 
 	for x in range(CELLS_X + 1):
 		var plane: Array = []
@@ -51,8 +56,10 @@ func generate(seed_value: int = 20261224) -> void:
 			plane.append(row)
 		density_samples.append(plane)
 
-	_polygonize_volume()
-	_build_mesh()
+	for cx in range(CHUNKS_X):
+		for cy in range(CHUNKS_Y):
+			for cz in range(CHUNKS_Z):
+				_build_chunk(Vector3i(cx, cy, cz))
 
 
 func get_surface_height(x: float, z: float) -> float:
@@ -62,12 +69,13 @@ func get_surface_height(x: float, z: float) -> float:
 func dig_at(world_position: Vector3, radius: float = 2.6) -> bool:
 	if density_samples.is_empty():
 		return false
-	var min_x := clampi(int(floor((world_position.x - radius - ORIGIN.x) / STEP)), 0, CELLS_X)
-	var max_x := clampi(int(ceil((world_position.x + radius - ORIGIN.x) / STEP)), 0, CELLS_X)
-	var min_y := clampi(int(floor((world_position.y - radius - ORIGIN.y) / STEP)), 0, CELLS_Y)
-	var max_y := clampi(int(ceil((world_position.y + radius - ORIGIN.y) / STEP)), 0, CELLS_Y)
-	var min_z := clampi(int(floor((world_position.z - radius - ORIGIN.z) / STEP)), 0, CELLS_Z)
-	var max_z := clampi(int(ceil((world_position.z + radius - ORIGIN.z) / STEP)), 0, CELLS_Z)
+
+	var min_x := clampi(floori((world_position.x - radius - ORIGIN.x) / STEP), 0, CELLS_X)
+	var max_x := clampi(ceili((world_position.x + radius - ORIGIN.x) / STEP), 0, CELLS_X)
+	var min_y := clampi(floori((world_position.y - radius - ORIGIN.y) / STEP), 0, CELLS_Y)
+	var max_y := clampi(ceili((world_position.y + radius - ORIGIN.y) / STEP), 0, CELLS_Y)
+	var min_z := clampi(floori((world_position.z - radius - ORIGIN.z) / STEP), 0, CELLS_Z)
+	var max_z := clampi(ceili((world_position.z + radius - ORIGIN.z) / STEP), 0, CELLS_Z)
 	var changed := false
 	var radius_squared := radius * radius
 
@@ -79,13 +87,22 @@ func dig_at(world_position: Vector3, radius: float = 2.6) -> bool:
 					density_samples[x][y][z] = -4.0
 					changed = true
 
-	if changed:
-		vertices.clear()
-		normals.clear()
-		colors.clear()
-		_polygonize_volume()
-		_build_mesh()
-	return changed
+	if not changed:
+		return false
+
+	# Samples on chunk borders contribute to cells on both sides.
+	var first_cx := clampi(floori(float(maxi(0, min_x - 1)) / float(CHUNK_SIZE_X)), 0, CHUNKS_X - 1)
+	var last_cx := clampi(floori(float(mini(CELLS_X - 1, max_x)) / float(CHUNK_SIZE_X)), 0, CHUNKS_X - 1)
+	var first_cy := clampi(floori(float(maxi(0, min_y - 1)) / float(CHUNK_SIZE_Y)), 0, CHUNKS_Y - 1)
+	var last_cy := clampi(floori(float(mini(CELLS_Y - 1, max_y)) / float(CHUNK_SIZE_Y)), 0, CHUNKS_Y - 1)
+	var first_cz := clampi(floori(float(maxi(0, min_z - 1)) / float(CHUNK_SIZE_Z)), 0, CHUNKS_Z - 1)
+	var last_cz := clampi(floori(float(mini(CELLS_Z - 1, max_z)) / float(CHUNK_SIZE_Z)), 0, CHUNKS_Z - 1)
+
+	for cx in range(first_cx, last_cx + 1):
+		for cy in range(first_cy, last_cy + 1):
+			for cz in range(first_cz, last_cz + 1):
+				_build_chunk(Vector3i(cx, cy, cz))
+	return true
 
 
 func _configure_noise() -> void:
@@ -127,8 +144,7 @@ func _density(point: Vector3) -> float:
 	var surface := get_surface_height(point.x, point.z)
 	var density := surface - point.y
 
-	# Four connected, ellipsoid-shaped chambers create broad rooms with real
-	# floors, ceilings and walls. The central room is the player start cavern.
+	# Main underground chamber and connected side rooms.
 	if _inside_ellipsoid(point, Vector3(0.0, -10.0, 0.0), Vector3(21.0, 7.4, 20.0)):
 		return -2.0
 	if _inside_ellipsoid(point, Vector3(-31.0, -13.0, -18.0), Vector3(14.0, 7.0, 13.0)):
@@ -141,8 +157,8 @@ func _density(point: Vector3) -> float:
 	if _inside_entrance_tunnel(point, surface):
 		return -2.0
 
-	# Carve only below the terrain skin. A warped 3D field makes winding
-	# passages; a second field opens larger caverns along that tunnel system.
+	# Carve only below the surface skin. The warped 3D field creates
+	# winding passages and chamber pockets through the rock volume.
 	if point.y < surface - 3.2 and point.y > ORIGIN.y + 2.0:
 		var warp_x := warp_noise.get_noise_3d(point.x, point.y, point.z) * 7.0
 		var warp_z := warp_noise.get_noise_3d(point.x + 103.0, point.y - 47.0, point.z + 71.0) * 7.0
@@ -153,7 +169,7 @@ func _density(point: Vector3) -> float:
 		if connected_tunnel or large_pocket:
 			return -1.8
 
-	# Close the volume edges so the playable region is surrounded by rock.
+	# Keep the outside edges and bottom as solid rock walls.
 	if point.x <= ORIGIN.x + STEP or point.x >= -ORIGIN.x - STEP:
 		density = maxf(density, 2.5)
 	if point.z <= ORIGIN.z + STEP or point.z >= -ORIGIN.z - STEP:
@@ -186,10 +202,22 @@ func _inside_entrance_tunnel(point: Vector3, surface: float) -> bool:
 	return Vector2(point.x - second_x, point.z - second_z).length() < 4.5
 
 
-func _polygonize_volume() -> void:
-	for x in range(CELLS_X):
-		for y in range(CELLS_Y):
-			for z in range(CELLS_Z):
+func _build_chunk(chunk_index: Vector3i) -> void:
+	_remove_chunk(chunk_index)
+	vertices.clear()
+	normals.clear()
+	colors.clear()
+
+	var start_x := chunk_index.x * CHUNK_SIZE_X
+	var start_y := chunk_index.y * CHUNK_SIZE_Y
+	var start_z := chunk_index.z * CHUNK_SIZE_Z
+	var end_x := mini(start_x + CHUNK_SIZE_X, CELLS_X)
+	var end_y := mini(start_y + CHUNK_SIZE_Y, CELLS_Y)
+	var end_z := mini(start_z + CHUNK_SIZE_Z, CELLS_Z)
+
+	for x in range(start_x, end_x):
+		for y in range(start_y, end_y):
+			for z in range(start_z, end_z):
 				var cube_points: Array[Vector3] = []
 				var cube_values: Array[float] = []
 				for corner in CORNERS:
@@ -200,6 +228,60 @@ func _polygonize_volume() -> void:
 					cube_values.append(float(density_samples[gx][gy][gz]))
 				for tetra in TETRAHEDRA:
 					_polygonize_tetra(cube_points, cube_values, tetra)
+
+	if vertices.is_empty():
+		return
+
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.roughness = 0.96
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var visual := MeshInstance3D.new()
+	visual.name = "CaveChunk_%d_%d_%d" % [chunk_index.x, chunk_index.y, chunk_index.z]
+	visual.mesh = mesh
+	visual.material_override = material
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(visual)
+
+	var body := StaticBody3D.new()
+	body.name = "DiggableChunk_%d_%d_%d" % [chunk_index.x, chunk_index.y, chunk_index.z]
+	body.collision_layer = 1
+	body.collision_mask = 1
+	body.set_meta("terrain_node", self)
+	body.add_to_group("diggable_terrain")
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(vertices)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+
+	chunk_visuals[chunk_index] = visual
+	chunk_bodies[chunk_index] = body
+
+
+func _remove_chunk(chunk_index: Vector3i) -> void:
+	if chunk_visuals.has(chunk_index):
+		var visual: Node = chunk_visuals[chunk_index]
+		if is_instance_valid(visual):
+			remove_child(visual)
+			visual.queue_free()
+		chunk_visuals.erase(chunk_index)
+	if chunk_bodies.has(chunk_index):
+		var body: Node = chunk_bodies[chunk_index]
+		if is_instance_valid(body):
+			remove_child(body)
+			body.queue_free()
+		chunk_bodies.erase(chunk_index)
 
 
 func _polygonize_tetra(points: Array[Vector3], values: Array[float], tetra: Array) -> void:
@@ -241,7 +323,6 @@ func _polygonize_tetra(points: Array[Vector3], values: Array[float], tetra: Arra
 	for point in intersections:
 		center += point
 	center /= float(intersections.size())
-
 	var axis_u := (intersections[0] - center).normalized()
 	var axis_v := outward.cross(axis_u).normalized()
 	var ordered: Array[Dictionary] = []
@@ -253,13 +334,11 @@ func _polygonize_tetra(points: Array[Vector3], values: Array[float], tetra: Arra
 		return float(a["angle"]) < float(b["angle"])
 	)
 
+	var first_point: Vector3 = ordered[0]["point"]
 	for i in range(1, ordered.size() - 1):
-		_emit_triangle(
-			ordered[0]["point"],
-			ordered[i]["point"],
-			ordered[i + 1]["point"],
-			outward
-		)
+		var point_b: Vector3 = ordered[i]["point"]
+		var point_c: Vector3 = ordered[i + 1]["point"]
+		_emit_triangle(first_point, point_b, point_c, outward)
 
 
 func _emit_triangle(a: Vector3, b: Vector3, c: Vector3, outward: Vector3) -> void:
@@ -284,49 +363,3 @@ func _emit_triangle(a: Vector3, b: Vector3, c: Vector3, outward: Vector3) -> voi
 		elif normal.y < -0.55:
 			rock = Color(0.16, 0.17, 0.18)
 		colors.append(rock)
-
-
-func _build_mesh() -> void:
-	if vertices.is_empty():
-		push_error("WORMING cave generator produced no terrain surface.")
-		return
-
-	var arrays: Array = []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
-
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.roughness = 0.96
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	if terrain_visual != null:
-		remove_child(terrain_visual)
-		terrain_visual.queue_free()
-	terrain_visual = MeshInstance3D.new()
-	terrain_visual.name = "LargeNoise3D_CaveTerrain"
-	terrain_visual.mesh = mesh
-	terrain_visual.material_override = material
-	terrain_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(terrain_visual)
-
-	if terrain_body != null:
-		remove_child(terrain_body)
-		terrain_body.queue_free()
-	terrain_body = StaticBody3D.new()
-	terrain_body.name = "DiggableRockCollision"
-	terrain_body.collision_layer = 1
-	terrain_body.collision_mask = 1
-	terrain_body.set_meta("terrain_node", self)
-	terrain_body.add_to_group("diggable_terrain")
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(vertices)
-	var collision := CollisionShape3D.new()
-	collision.shape = shape
-	terrain_body.add_child(collision)
-	add_child(terrain_body)
