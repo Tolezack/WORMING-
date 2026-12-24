@@ -129,7 +129,7 @@ func _density(point: Vector3) -> float:
 
 	# Four connected, ellipsoid-shaped chambers create broad rooms with real
 	# floors, ceilings and walls. The central room is the player start cavern.
-	if _inside_ellipsoid(point, Vector3(0.0, -7.5, 0.0), Vector3(21.0, 10.0, 20.0)):
+	if _inside_ellipsoid(point, Vector3(0.0, -10.0, 0.0), Vector3(21.0, 7.4, 20.0)):
 		return -2.0
 	if _inside_ellipsoid(point, Vector3(-31.0, -13.0, -18.0), Vector3(14.0, 7.0, 13.0)):
 		return -2.0
@@ -172,17 +172,17 @@ func _inside_ellipsoid(point: Vector3, center: Vector3, radius: Vector3) -> bool
 
 func _inside_entrance_tunnel(point: Vector3, surface: float) -> bool:
 	var depth := surface - point.y
-	if depth < 0.0 or depth > 33.0:
+	if depth < 0.0 or depth > 20.5:
 		return false
 
-	var t := clampf(depth / 33.0, 0.0, 1.0)
-	var first_x := lerpf(-48.0, -19.0, t) + sin(depth * 0.11) * 2.5
-	var first_z := lerpf(-43.0, -13.0, t) + cos(depth * 0.095) * 1.8
+	var t := clampf(depth / 20.5, 0.0, 1.0)
+	var first_x := lerpf(-48.0, -5.0, t) + sin(depth * 0.11) * 2.0
+	var first_z := lerpf(-43.0, -5.0, t) + cos(depth * 0.095) * 1.6
 	if Vector2(point.x - first_x, point.z - first_z).length() < 4.3:
 		return true
 
-	var second_x := lerpf(48.0, 19.0, t) + sin(depth * 0.10) * 2.1
-	var second_z := lerpf(44.0, 14.0, t) + cos(depth * 0.12) * 2.0
+	var second_x := lerpf(48.0, 5.0, t) + sin(depth * 0.10) * 1.8
+	var second_z := lerpf(44.0, 5.0, t) + cos(depth * 0.12) * 1.6
 	return Vector2(point.x - second_x, point.z - second_z).length() < 4.5
 
 
