@@ -1,0 +1,44 @@
+name: WORMING Linux Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Export Linux x86_64
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.6 and export templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.6
+          use-dotnet: false
+          include-templates: true
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --quit
+
+      - name: Validate game startup
+        run: godot --headless --path . --quit-after 4
+
+      - name: Export Linux executable
+        run: |
+          mkdir -p build
+          godot --headless --path . --export-release "Linux" build/WORMING.x86_64
+
+      - name: Upload Linux build
+        uses: actions/upload-artifact@v4
+        with:
+          name: WORMING-Linux-x86_64
+          path: build/WORMING.x86_64
+          if-no-files-found: error
+          retention-days: 30
