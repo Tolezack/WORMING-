@@ -1,6 +1,5 @@
-.godot/
-.export/
-build/
-*.tmp
-*.log
+/target
+captures/
+*.tas.json
+*.png
 .DS_Store
