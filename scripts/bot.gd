@@ -60,7 +60,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y = -0.5
 
 	move_and_slide()
-	rig.set_motion(Vector2(velocity.x, velocity.z).length() / SPEED)
+	rig.call("set_motion", Vector2(velocity.x, velocity.z).length() / SPEED)
 
 	if distance <= ATTACK_RANGE and attack_timer <= 0.0:
 		_attack_player()
@@ -74,7 +74,7 @@ func _attack_player() -> void:
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty() and hit.get("collider") == target:
-		target.take_damage(7)
+		target.call("take_damage", 7)
 
 
 func take_damage(amount: int) -> void:
