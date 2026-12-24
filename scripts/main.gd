@@ -19,6 +19,8 @@ func _ready() -> void:
 	_build_world()
 	_spawn_player()
 	_create_hud()
+	# Center the desktop cursor before capture to avoid an initial X11 mouse-warp look jump.
+	Input.warp_mouse(get_viewport().get_visible_rect().size * 0.5)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
