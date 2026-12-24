@@ -157,16 +157,14 @@ func _density(point: Vector3) -> float:
 	if _inside_entrance_tunnel(point, surface):
 		return -2.0
 
-	# Carve only below the surface skin. The warped 3D field creates
-	# winding passages and chamber pockets through the rock volume.
+	# 3D noise warps a small, controlled cave network between the rooms.
+	# This keeps the passages connected instead of swiss-cheesing the whole map.
 	if point.y < surface - 3.2 and point.y > ORIGIN.y + 2.0:
-		var warp_x := warp_noise.get_noise_3d(point.x, point.y, point.z) * 7.0
-		var warp_z := warp_noise.get_noise_3d(point.x + 103.0, point.y - 47.0, point.z + 71.0) * 7.0
-		var tunnel_value := tunnel_noise.get_noise_3d(point.x + warp_x, point.y * 0.92, point.z + warp_z)
-		var chamber_value := chamber_noise.get_noise_3d(point.x - warp_z * 0.35, point.y, point.z + warp_x * 0.35)
-		var connected_tunnel := absf(tunnel_value) < 0.085 and chamber_value > -0.42
-		var large_pocket := chamber_value > 0.67
-		if connected_tunnel or large_pocket:
+		if _inside_winding_tunnel(point, Vector3(-10.0, -13.0, -8.0), Vector3(-31.0, -13.0, -18.0), 3.8, 17.0):
+			return -1.8
+		if _inside_winding_tunnel(point, Vector3(10.0, -14.0, 8.0), Vector3(29.0, -17.0, 18.0), 4.1, 43.0):
+			return -1.8
+		if _inside_winding_tunnel(point, Vector3(-8.0, -15.0, 9.0), Vector3(-39.0, -22.0, 34.0), 3.6, 79.0):
 			return -1.8
 
 	# Keep the outside edges and bottom as solid rock walls.
@@ -177,6 +175,22 @@ func _density(point: Vector3) -> float:
 	if point.y <= ORIGIN.y + STEP:
 		density = maxf(density, 2.5)
 	return density
+
+
+func _inside_winding_tunnel(point: Vector3, start: Vector3, finish: Vector3, radius: float, noise_offset: float) -> bool:
+	var axis := finish - start
+	var axis_length_squared := axis.length_squared()
+	var t := clampf((point - start).dot(axis) / axis_length_squared, 0.0, 1.0)
+	var center := start.lerp(finish, t)
+	var curve_strength := sin(t * PI)
+
+	var warp_x := warp_noise.get_noise_3d(center.x + noise_offset, center.y, center.z) * 2.3
+	var warp_y := warp_noise.get_noise_3d(center.x, center.y + noise_offset, center.z) * 1.15
+	var warp_z := warp_noise.get_noise_3d(center.x, center.y, center.z + noise_offset) * 2.3
+	center += Vector3(warp_x, warp_y, warp_z) * curve_strength
+
+	var wall_noise := tunnel_noise.get_noise_3d(point.x + noise_offset, point.y, point.z) * 0.45
+	return point.distance_to(center) < radius + wall_noise
 
 
 func _inside_ellipsoid(point: Vector3, center: Vector3, radius: Vector3) -> bool:
