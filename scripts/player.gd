@@ -1,6 +1,6 @@
 extends CharacterBody3D
-## Player controller: the playable character is a continuous worm body.
-## RMB excavates real terrain; LMB shoots, swaps weapons and reloads.
+## Worm player: first-person by default, third-person camera follows the whole rig.
+## The weapon is mounted to the worm body, never to the camera.
 
 signal health_changed(current: int, maximum: int)
 signal ammo_changed(current: int, reserve: int, weapon_name: String)
@@ -9,16 +9,16 @@ signal died
 const WORM_RIG = preload("res://scripts/worm_rig.gd")
 const SCATTERGUN_MODEL = preload("res://scripts/scattergun_model.gd")
 
-const SPEED := 8.0
-const JUMP_VELOCITY := 7.2
-const GRAVITY := 20.0
+const SPEED := 7.0
+const JUMP_VELOCITY := 6.6
+const GRAVITY := 19.0
 const MOUSE_SENSITIVITY := 0.0022
 const DIG_INTERVAL := 0.24
-const DIG_RADIUS := 2.8
+const DIG_RADIUS := 2.35
 const WEAPONS := [
 	{"name": "SCATTERGUN", "damage": 22, "rate": 0.19, "mag": 24, "reserve": 120, "reload": 1.35, "spread": 0.009},
-	{"name": "GROOVY LAUNCHER", "damage": 48, "rate": 0.72, "mag": 6, "reserve": 42, "reload": 1.65, "spread": 0.018},
-	{"name": "WIGGLE MINIGUN", "damage": 12, "rate": 0.075, "mag": 40, "reserve": 200, "reload": 1.8, "spread": 0.035}
+	{"name": "GRENADE LAUNCHER", "damage": 48, "rate": 0.72, "mag": 6, "reserve": 42, "reload": 1.65, "spread": 0.018},
+	{"name": "MINIGUN", "damage": 12, "rate": 0.075, "mag": 40, "reserve": 200, "reload": 1.8, "spread": 0.035}
 ]
 
 var health := 100
@@ -43,38 +43,49 @@ func _ready() -> void:
 	name = "PlayerWorm"
 	collision_layer = 1
 	collision_mask = 1
+	floor_snap_length = 0.45
+	floor_stop_on_slope = true
+	safe_margin = 0.025
 
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.42
+	capsule.radius = 0.38
 	capsule.height = 1.08
 	var collision := CollisionShape3D.new()
 	collision.shape = capsule
-	collision.position.y = 0.52
+	collision.position.y = 0.54
 	add_child(collision)
 
 	rig = WORM_RIG.new()
 	rig.set("body_color", Color(0.31, 0.76, 0.24))
 	rig.set("visual_layer", 2)
-	rig.position = Vector3(0.0, 0.44, 0.0)
+	rig.position = Vector3(0.0, 0.46, 0.0)
 	add_child(rig)
 	rig.call("set_visual_layer", 2)
 
 	camera = Camera3D.new()
-	camera.name = "WormFirstPersonCamera"
-	camera.position = Vector3(0.0, 0.38, -0.28)
+	camera.name = "WormCamera"
+	camera.position = Vector3(0.0, 0.66, -0.43)
 	camera.current = true
 	camera.cull_mask = 1
-	camera.fov = 88.0
+	camera.fov = 84.0
 	add_child(camera)
 
+	# The mount is a child of the player root. It follows body yaw and gets
+	# the camera pitch, but it never inherits the camera's position.
 	weapon_anchor = Node3D.new()
-	weapon_anchor.name = "WeaponAnchor"
-	weapon_anchor.position = Vector3(0.38, -0.31, -0.58)
-	camera.add_child(weapon_anchor)
+	weapon_anchor.name = "BodyWeaponMount"
+	weapon_anchor.position = Vector3(0.38, 0.58, -0.34)
+	weapon_anchor.rotation.x = camera.rotation.x
+	add_child(weapon_anchor)
 	_equip_weapon(0)
 
 	health_changed.emit(health, maximum_health)
 	_emit_ammo()
+
+
+func _process(_delta: float) -> void:
+	if is_instance_valid(weapon_anchor) and is_instance_valid(camera):
+		weapon_anchor.rotation.x = camera.rotation.x
 
 
 func _input(event: InputEvent) -> void:
@@ -85,7 +96,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
-		camera.rotation.x = clampf(camera.rotation.x, deg_to_rad(-82.0), deg_to_rad(82.0))
+		camera.rotation.x = clampf(camera.rotation.x, deg_to_rad(-78.0), deg_to_rad(78.0))
 
 	if event.is_action_pressed("weapon_1"):
 		switch_weapon(0)
@@ -102,12 +113,12 @@ func _input(event: InputEvent) -> void:
 func _toggle_view() -> void:
 	third_person_view = not third_person_view
 	if third_person_view:
-		camera.position = Vector3(0.0, 1.35, 4.8)
-		camera.rotation.x = clampf(camera.rotation.x - deg_to_rad(12.0), deg_to_rad(-82.0), deg_to_rad(82.0))
+		camera.position = Vector3(0.0, 1.65, 6.0)
+		camera.rotation.x = clampf(camera.rotation.x - deg_to_rad(14.0), deg_to_rad(-78.0), deg_to_rad(78.0))
 		camera.cull_mask = 3
 	else:
-		camera.position = Vector3(0.0, 0.38, -0.28)
-		camera.rotation.x = clampf(camera.rotation.x + deg_to_rad(12.0), deg_to_rad(-82.0), deg_to_rad(82.0))
+		camera.position = Vector3(0.0, 0.66, -0.43)
+		camera.rotation.x = clampf(camera.rotation.x + deg_to_rad(14.0), deg_to_rad(-78.0), deg_to_rad(78.0))
 		camera.cull_mask = 1
 
 
@@ -120,13 +131,13 @@ func _physics_process(delta: float) -> void:
 
 	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move_direction := (transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
-	velocity.x = move_toward(velocity.x, move_direction.x * SPEED, 25.0 * delta)
-	velocity.z = move_toward(velocity.z, move_direction.z * SPEED, 25.0 * delta)
+	velocity.x = move_toward(velocity.x, move_direction.x * SPEED, 22.0 * delta)
+	velocity.z = move_toward(velocity.z, move_direction.z * SPEED, 22.0 * delta)
 
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	else:
-		velocity.y = -0.5
+		velocity.y = -0.25
 		if Input.is_action_just_pressed("jump"):
 			velocity.y = JUMP_VELOCITY
 
@@ -220,10 +231,7 @@ func reload_weapon() -> void:
 
 func _finish_reload() -> void:
 	var magazine_size: int = int(WEAPONS[current_weapon]["mag"])
-	var amount: int = mini(
-		magazine_size - int(ammo[current_weapon]),
-		int(reserve_ammo[current_weapon])
-	)
+	var amount: int = mini(magazine_size - int(ammo[current_weapon]), int(reserve_ammo[current_weapon]))
 	ammo[current_weapon] = int(ammo[current_weapon]) + amount
 	reserve_ammo[current_weapon] = int(reserve_ammo[current_weapon]) - amount
 	reloading = false
@@ -243,7 +251,6 @@ func _equip_weapon(index: int) -> void:
 	if weapon_node != null:
 		weapon_node.queue_free()
 		weapon_node = null
-
 	weapon_node = SCATTERGUN_MODEL.new()
 	weapon_node.call("set_variant", index)
 	weapon_anchor.add_child(weapon_node)
@@ -251,11 +258,7 @@ func _equip_weapon(index: int) -> void:
 
 func _emit_ammo() -> void:
 	var weapon: Dictionary = WEAPONS[current_weapon]
-	ammo_changed.emit(
-		int(ammo[current_weapon]),
-		int(reserve_ammo[current_weapon]),
-		String(weapon["name"])
-	)
+	ammo_changed.emit(int(ammo[current_weapon]), int(reserve_ammo[current_weapon]), String(weapon["name"]))
 
 
 func take_damage(amount: int) -> void:

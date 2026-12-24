@@ -1,14 +1,16 @@
 extends Node3D
-## Large destructible 3D-noise cavern world.
-## The world is split into chunks so digging rebuilds only the affected area.
+## Chunk-streamed, destructible terrain with a solid surface and deep 3D-noise caves.
+## The upper soil layer is protected from random cave noise so the player can walk.
 
 const STEP := 2.0
 const CHUNKS_X := 8
 const CHUNKS_Z := 8
 const CELLS_PER_CHUNK := 10
-const CELLS_Y := 12
-const ORIGIN := Vector3(-80.0, -10.0, -80.0)
+const CELLS_Y := 24
+const ORIGIN := Vector3(-80.0, -36.0, -80.0)
 const CHUNK_WORLD_SIZE := float(CELLS_PER_CHUNK) * STEP
+const LOAD_RADIUS := 2
+const UNLOAD_RADIUS := 3
 
 const TERRAIN_CHUNK_SCRIPT = preload("res://scripts/terrain_chunk.gd")
 const CORNERS := [
@@ -21,16 +23,18 @@ const TETRAHEDRA := [
 	[0, 5, 1, 6], [0, 1, 2, 6], [0, 2, 3, 6],
 	[0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6]
 ]
-const TETRA_EDGES := [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
 
 var height_noise := FastNoiseLite.new()
 var detail_noise := FastNoiseLite.new()
 var cave_tunnel_noise := FastNoiseLite.new()
+var cave_cross_noise := FastNoiseLite.new()
 var cave_chamber_noise := FastNoiseLite.new()
-var entrance_noise := FastNoiseLite.new()
 
 var chunk_nodes: Dictionary = {}
 var removed_spheres: Array[Vector4] = []
+var pending_chunks: Array[Vector2i] = []
+var last_focus_chunk := Vector2i(-999, -999)
+var focus_position := Vector3.ZERO
 var terrain_material: StandardMaterial3D
 
 
@@ -39,11 +43,51 @@ func generate(world_seed: int = 20261224) -> void:
 	terrain_material = StandardMaterial3D.new()
 	terrain_material.vertex_color_use_as_albedo = true
 	terrain_material.roughness = 0.96
-	terrain_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	terrain_material.cull_mode = BaseMaterial3D.CULL_BACK
 
-	for chunk_x in range(CHUNKS_X):
-		for chunk_z in range(CHUNKS_Z):
-			_build_chunk(chunk_x, chunk_z)
+
+func _process(_delta: float) -> void:
+	if pending_chunks.is_empty():
+		return
+	var key: Vector2i = pending_chunks.pop_front()
+	if not chunk_nodes.has(key):
+		_build_chunk(key.x, key.y)
+
+
+func set_focus(world_position: Vector3) -> void:
+	focus_position = world_position
+	var focus_chunk := _world_to_chunk(world_position)
+	if focus_chunk == last_focus_chunk:
+		return
+	last_focus_chunk = focus_chunk
+
+	# Keep only chunks near the player; old far chunks are unloaded.
+	for key_variant in chunk_nodes.keys():
+		var key: Vector2i = key_variant
+		if abs(key.x - focus_chunk.x) > UNLOAD_RADIUS or abs(key.y - focus_chunk.y) > UNLOAD_RADIUS:
+			var old_chunk = chunk_nodes[key]
+			if is_instance_valid(old_chunk):
+				remove_child(old_chunk)
+				old_chunk.queue_free()
+			chunk_nodes.erase(key)
+
+	for x in range(maxi(0, focus_chunk.x - LOAD_RADIUS), mini(CHUNKS_X - 1, focus_chunk.x + LOAD_RADIUS) + 1):
+		for z in range(maxi(0, focus_chunk.y - LOAD_RADIUS), mini(CHUNKS_Z - 1, focus_chunk.y + LOAD_RADIUS) + 1):
+			var key := Vector2i(x, z)
+			if not chunk_nodes.has(key) and not pending_chunks.has(key):
+				pending_chunks.append(key)
+
+	# Build the player's current ground chunk immediately, before physics starts.
+	if not chunk_nodes.has(focus_chunk) and focus_chunk.x >= 0 and focus_chunk.x < CHUNKS_X and focus_chunk.y >= 0 and focus_chunk.y < CHUNKS_Z:
+		pending_chunks.erase(focus_chunk)
+		_build_chunk(focus_chunk.x, focus_chunk.y)
+
+
+func _world_to_chunk(world_position: Vector3) -> Vector2i:
+	return Vector2i(
+		floori((world_position.x - ORIGIN.x) / CHUNK_WORLD_SIZE),
+		floori((world_position.z - ORIGIN.z) / CHUNK_WORLD_SIZE)
+	)
 
 
 func _setup_noise(world_seed: int) -> void:
@@ -62,20 +106,21 @@ func _setup_noise(world_seed: int) -> void:
 
 	cave_tunnel_noise.seed = world_seed + 91
 	cave_tunnel_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	cave_tunnel_noise.frequency = 0.052
+	cave_tunnel_noise.frequency = 0.034
 	cave_tunnel_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	cave_tunnel_noise.fractal_octaves = 3
-	cave_tunnel_noise.fractal_gain = 0.55
+	cave_tunnel_noise.fractal_octaves = 2
 
-	cave_chamber_noise.seed = world_seed + 173
+	cave_cross_noise.seed = world_seed + 157
+	cave_cross_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	cave_cross_noise.frequency = 0.041
+	cave_cross_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	cave_cross_noise.fractal_octaves = 2
+
+	cave_chamber_noise.seed = world_seed + 223
 	cave_chamber_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	cave_chamber_noise.frequency = 0.029
+	cave_chamber_noise.frequency = 0.018
 	cave_chamber_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
 	cave_chamber_noise.fractal_octaves = 2
-
-	entrance_noise.seed = world_seed + 251
-	entrance_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	entrance_noise.frequency = 0.026
 
 
 func get_surface_height(x: float, z: float) -> float:
@@ -87,48 +132,44 @@ func _grid_position(gx: int, gy: int, gz: int) -> Vector3:
 
 
 func _density_at(point: Vector3) -> float:
-	var surface_y := get_surface_height(point.x, point.z)
-	var density := surface_y - point.y
+	var surface_y: float = get_surface_height(point.x, point.z)
+	var density: float = surface_y - point.y
+	var cover_depth: float = surface_y - point.y
 
-	if point.y < surface_y - 1.0 and point.y > ORIGIN.y + 0.6:
-		var tunnel_value := cave_tunnel_noise.get_noise_3d(point.x, point.y, point.z)
-		var chamber_value := cave_chamber_noise.get_noise_3d(point.x, point.y, point.z)
+	# Caves begin well below the surface and stop above a solid bottom layer.
+	# Two independent 3D fields intersect to make winding tubes; a third field
+	# expands selected areas into larger caverns.
+	if cover_depth > 6.5 and point.y > ORIGIN.y + 4.0:
+		var tunnel_a: float = cave_tunnel_noise.get_noise_3d(point.x, point.y, point.z)
+		var tunnel_b: float = cave_cross_noise.get_noise_3d(point.x, point.y, point.z)
+		var chamber_value: float = cave_chamber_noise.get_noise_3d(point.x, point.y, point.z)
 
-		# Thin near-zero bands form winding 3D tunnels; high chamber values
-		# widen selected areas into caverns.
-		var tunnel_field := absf(tunnel_value) - 0.105
-		var chamber_field := 0.49 - chamber_value
-		var cave_field := minf(tunnel_field, chamber_field) * 7.5
+		var tube_field: float = maxf(absf(tunnel_a) - 0.105, absf(tunnel_b) - 0.105) * 10.0
+		var chamber_field: float = (0.56 - chamber_value) * 11.0
+		var cave_field: float = minf(tube_field, chamber_field)
 		density = minf(density, cave_field)
 
-		# Noise-driven entrances connect some underground systems to the surface.
-		var entrance_value := entrance_noise.get_noise_2d(point.x, point.z)
-		if entrance_value > 0.54:
-			var shaft_field := (0.54 - entrance_value) * 10.0
-			density = minf(density, shaft_field)
-
+	# Digging is a separate local subtraction and never changes the solid
+	# surface elsewhere in the map.
 	for removed in removed_spheres:
 		var center := Vector3(removed.x, removed.y, removed.z)
-		var carve_distance := point.distance_to(center) - removed.w
+		var carve_distance: float = point.distance_to(center) - removed.w
 		density = minf(density, carve_distance)
 
 	return density
 
 
 func dig(world_position: Vector3, radius: float = 2.6) -> void:
-	var safe_radius := clampf(radius, 1.25, 5.0)
-	removed_spheres.append(Vector4(
-		world_position.x,
-		world_position.y,
-		world_position.z,
-		safe_radius
-	))
+	var safe_radius: float = clampf(radius, 1.25, 5.0)
+	removed_spheres.append(Vector4(world_position.x, world_position.y, world_position.z, safe_radius))
 
-	# Only rebuild chunks touched by the dig sphere and its seam neighbors.
 	var chunk_x := floori((world_position.x - ORIGIN.x) / CHUNK_WORLD_SIZE)
 	var chunk_z := floori((world_position.z - ORIGIN.z) / CHUNK_WORLD_SIZE)
 	for x in range(maxi(0, chunk_x - 1), mini(CHUNKS_X - 1, chunk_x + 1) + 1):
 		for z in range(maxi(0, chunk_z - 1), mini(CHUNKS_Z - 1, chunk_z + 1) + 1):
+			var key := Vector2i(x, z)
+			if not chunk_nodes.has(key):
+				continue
 			var chunk_origin := Vector3(
 				ORIGIN.x + float(x) * CHUNK_WORLD_SIZE,
 				ORIGIN.y,
@@ -147,7 +188,9 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	var key := Vector2i(chunk_x, chunk_z)
 	var old_chunk = chunk_nodes.get(key)
 	if is_instance_valid(old_chunk):
+		remove_child(old_chunk)
 		old_chunk.queue_free()
+	chunk_nodes.erase(key)
 
 	var chunk_origin := Vector3(
 		ORIGIN.x + float(chunk_x) * CHUNK_WORLD_SIZE,
@@ -191,15 +234,7 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 					cube_values.append(float(samples[gx][gy][gz]))
 
 				for tetra in TETRAHEDRA:
-					_polygonize_tetra(
-						cube_points,
-						cube_values,
-						tetra,
-						chunk_origin,
-						vertices,
-						normals,
-						colors
-					)
+					_polygonize_tetra(cube_points, cube_values, tetra, chunk_origin, vertices, normals, colors)
 
 	if vertices.is_empty():
 		return
@@ -248,28 +283,63 @@ func _polygonize_tetra(
 	normals: PackedVector3Array,
 	colors: PackedColorArray
 ) -> void:
-	var intersections: Array[Vector3] = []
-	for edge in TETRA_EDGES:
-		var a_index: int = tetra[edge[0]]
-		var b_index: int = tetra[edge[1]]
-		var a_value: float = values[a_index]
-		var b_value: float = values[b_index]
-		if (a_value < 0.0 and b_value >= 0.0) or (b_value < 0.0 and a_value >= 0.0):
-			var denominator := a_value - b_value
-			var weight := 0.5 if is_zero_approx(denominator) else a_value / denominator
-			intersections.append(points[a_index].lerp(points[b_index], weight))
+	var inside_ids: Array[int] = []
+	var outside_ids: Array[int] = []
+	var inside_center := Vector3.ZERO
+	var outside_center := Vector3.ZERO
 
-	if intersections.size() == 3:
-		_emit_triangle(intersections[0], intersections[1], intersections[2], chunk_origin, vertices, normals, colors)
-	elif intersections.size() == 4:
-		_emit_triangle(intersections[0], intersections[1], intersections[2], chunk_origin, vertices, normals, colors)
-		_emit_triangle(intersections[0], intersections[2], intersections[3], chunk_origin, vertices, normals, colors)
+	for local_index in range(4):
+		var point_index: int = tetra[local_index]
+		if values[point_index] >= 0.0:
+			inside_ids.append(point_index)
+			inside_center += points[point_index]
+		else:
+			outside_ids.append(point_index)
+			outside_center += points[point_index]
+
+	if inside_ids.is_empty() or outside_ids.is_empty():
+		return
+
+	inside_center /= float(inside_ids.size())
+	outside_center /= float(outside_ids.size())
+	var outward_direction := (outside_center - inside_center).normalized()
+
+	if inside_ids.size() == 1:
+		var i: int = inside_ids[0]
+		var p0 := _edge_intersection(points[i], points[outside_ids[0]], values[i], values[outside_ids[0]])
+		var p1 := _edge_intersection(points[i], points[outside_ids[1]], values[i], values[outside_ids[1]])
+		var p2 := _edge_intersection(points[i], points[outside_ids[2]], values[i], values[outside_ids[2]])
+		_emit_triangle(p0, p1, p2, outward_direction, chunk_origin, vertices, normals, colors)
+	elif outside_ids.size() == 1:
+		var o: int = outside_ids[0]
+		var p0 := _edge_intersection(points[o], points[inside_ids[0]], values[o], values[inside_ids[0]])
+		var p1 := _edge_intersection(points[o], points[inside_ids[1]], values[o], values[inside_ids[1]])
+		var p2 := _edge_intersection(points[o], points[inside_ids[2]], values[o], values[inside_ids[2]])
+		_emit_triangle(p0, p1, p2, outward_direction, chunk_origin, vertices, normals, colors)
+	else:
+		var i0: int = inside_ids[0]
+		var i1: int = inside_ids[1]
+		var o0: int = outside_ids[0]
+		var o1: int = outside_ids[1]
+		var p00 := _edge_intersection(points[i0], points[o0], values[i0], values[o0])
+		var p01 := _edge_intersection(points[i0], points[o1], values[i0], values[o1])
+		var p10 := _edge_intersection(points[i1], points[o0], values[i1], values[o0])
+		var p11 := _edge_intersection(points[i1], points[o1], values[i1], values[o1])
+		_emit_triangle(p00, p01, p11, outward_direction, chunk_origin, vertices, normals, colors)
+		_emit_triangle(p00, p11, p10, outward_direction, chunk_origin, vertices, normals, colors)
+
+
+func _edge_intersection(a: Vector3, b: Vector3, value_a: float, value_b: float) -> Vector3:
+	var denominator: float = value_a - value_b
+	var weight: float = 0.5 if is_zero_approx(denominator) else value_a / denominator
+	return a.lerp(b, clampf(weight, 0.0, 1.0))
 
 
 func _emit_triangle(
 	a: Vector3,
 	b: Vector3,
 	c: Vector3,
+	outward_direction: Vector3,
 	chunk_origin: Vector3,
 	vertices: PackedVector3Array,
 	normals: PackedVector3Array,
@@ -278,6 +348,11 @@ func _emit_triangle(
 	var normal := (b - a).cross(c - a)
 	if normal.length_squared() < 0.000001:
 		return
+	if normal.dot(outward_direction) < 0.0:
+		var swap_point := b
+		b = c
+		c = swap_point
+		normal = -normal
 	normal = normal.normalized()
 
 	vertices.append(a - chunk_origin)
@@ -293,9 +368,9 @@ func _emit_triangle(
 
 func _surface_color(world_point: Vector3) -> Color:
 	var depth: float = get_surface_height(world_point.x, world_point.z) - world_point.y
-	if world_point.y < -6.0:
+	if world_point.y < -18.0:
 		return Color(0.19, 0.20, 0.22)
-	if depth > 6.0:
+	if depth > 16.0:
 		return Color(0.25, 0.23, 0.22)
 	if depth > 1.8:
 		return Color(0.39, 0.27, 0.17)

@@ -1,6 +1,5 @@
 extends Node3D
-## WORMING! - worm-controlled first-person cavern shooter.
-## No bots or arena platform: the entire landscape is a large diggable world.
+## WORMING! - you are the worm. No bots, arena platforms or forced enemies.
 
 const TERRAIN = preload("res://scripts/terrain_generator.gd")
 const PLAYER = preload("res://scripts/player.gd")
@@ -19,6 +18,11 @@ func _ready() -> void:
 	_spawn_player()
 	_create_hud()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _process(_delta: float) -> void:
+	if is_instance_valid(player) and is_instance_valid(terrain_generator):
+		terrain_generator.call("set_focus", player.global_position)
 
 
 func _setup_input() -> void:
@@ -68,7 +72,6 @@ func _setup_environment() -> void:
 	sky_material.ground_horizon_color = Color(0.22, 0.17, 0.12)
 	sky.sky_material = sky_material
 	environment.sky = sky
-
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.57, 0.59, 0.61)
 	environment.ambient_light_energy = 0.55
@@ -98,9 +101,11 @@ func _spawn_player() -> void:
 	var spawn_x := 6.0
 	var spawn_z := 6.0
 	var ground_height: float = terrain_generator.call("get_surface_height", spawn_x, spawn_z)
-	player.position = Vector3(spawn_x, ground_height + 0.68, spawn_z)
+	player.position = Vector3(spawn_x, ground_height + 0.14, spawn_z)
 	player.spawn_position = player.position
 	add_child(player)
+	# Create the spawn chunk immediately so the worm has solid ground on frame one.
+	terrain_generator.call("set_focus", player.global_position)
 	player.health_changed.connect(_on_health_changed)
 	player.ammo_changed.connect(_on_ammo_changed)
 	player.died.connect(_on_player_died)
