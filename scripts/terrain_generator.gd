@@ -269,12 +269,28 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	chunk.add_child(visual)
 
-	var concave := ConcavePolygonShape3D.new()
-	concave.set_faces(vertices)
-	var collision := CollisionShape3D.new()
-	collision.name = "CavernSurfaceCollision"
-	collision.shape = concave
-	chunk.add_child(collision)
+	# Keep only underground triangles in the concave collider.
+	# The top surface is handled by the heightfield below; colliding both
+	# representations at once creates a snagging duplicate surface.
+	var cave_faces := PackedVector3Array()
+	for vertex_index in range(0, vertices.size(), 3):
+		var world_a: Vector3 = vertices[vertex_index] + chunk_origin
+		var world_b: Vector3 = vertices[vertex_index + 1] + chunk_origin
+		var world_c: Vector3 = vertices[vertex_index + 2] + chunk_origin
+		var center := (world_a + world_b + world_c) / 3.0
+		var depth: float = get_surface_height(center.x, center.z) - center.y
+		if depth > 1.25:
+			cave_faces.append(vertices[vertex_index])
+			cave_faces.append(vertices[vertex_index + 1])
+			cave_faces.append(vertices[vertex_index + 2])
+
+	if not cave_faces.is_empty():
+		var concave := ConcavePolygonShape3D.new()
+		concave.set_faces(cave_faces)
+		var collision := CollisionShape3D.new()
+		collision.name = "UndergroundCaveCollision"
+		collision.shape = concave
+		chunk.add_child(collision)
 
 	# Stable walkable ground: a 1-unit heightfield is layered over the
 	# volumetric mesh. NAN vertices are removed when the player digs.
