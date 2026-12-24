@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless regression test for spawn collision and player movement.
+## Headless regression test for the shift-lock camera, digging and player movement.
 
 func _initialize() -> void:
 	call_deferred("_run_test")
@@ -210,6 +210,22 @@ func _run_test() -> void:
 		push_error("WORMING_SMOKE: dig sphere was not stored in the affected chunk")
 		quit(1)
 		return
+
+	var cuts_before_weapon_hit: int = (local_carves[local_key] as Array).size()
+	var weapon_hit_position := Vector3(18.0, -10.0, 18.0)
+	var weapon_hit_handled: bool = player.call(
+		"_apply_weapon_terrain_impact",
+		spawn_chunk,
+		weapon_hit_position,
+		Vector3.UP,
+		1.4
+	)
+	var cuts_after_weapon_hit: int = (terrain.get("removed_by_chunk").get(local_key, []) as Array).size()
+	if not weapon_hit_handled or cuts_after_weapon_hit <= cuts_before_weapon_hit:
+		push_error("WORMING_SMOKE: weapon impact did not excavate terrain")
+		quit(1)
+		return
+
 	for _frame in range(4):
 		await process_frame
 	if not terrain.get("pending_rebuilds").is_empty():

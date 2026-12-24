@@ -1,6 +1,6 @@
 extends CharacterBody3D
-## Worm player locked to first-person view.
-## The weapon is mounted to the worm body, never to the camera.
+## Worm player controlled with a shift-lock shoulder camera.
+## The weapon is mounted near the head and remains part of the worm body.
 
 signal health_changed(current: int, maximum: int)
 signal ammo_changed(current: int, reserve: int, weapon_name: String)
@@ -323,14 +323,27 @@ func _try_fire() -> void:
 			# Every weapon also excavates rock on impact. The launcher has a
 			# wider impact cut; scattergun and minigun cuts stay compact.
 			if collider.has_method("dig"):
-				collider.call(
-					"dig",
-					hit.position - hit.normal * 0.12,
+				_apply_weapon_terrain_impact(
+					collider,
+					hit.position,
+					hit.normal,
 					float(weapon["terrain_radius"])
 				)
 
 	_spawn_tracer(origin, endpoint)
 	_emit_ammo()
+
+
+func _apply_weapon_terrain_impact(
+	collider: Object,
+	hit_position: Vector3,
+	hit_normal: Vector3,
+	radius: float
+) -> bool:
+	if collider == null or not is_instance_valid(collider) or not collider.has_method("dig"):
+		return false
+	collider.call("dig", hit_position - hit_normal * 0.12, radius)
+	return true
 
 
 func _try_dig() -> void:
