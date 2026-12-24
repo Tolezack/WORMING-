@@ -81,7 +81,7 @@ func _run_test() -> void:
 		return
 
 	var cave_center: Vector3 = terrain.call("get_spawn_cave_center", 6.0, 6.0)
-	if cave_center.distance_to(player.global_position) < 5.0:
+	if cave_center.distance_to(player.global_position) > 3.0:
 		push_error("WORMING_SMOKE: player is not standing on the starter cave floor")
 		quit(1)
 		return
