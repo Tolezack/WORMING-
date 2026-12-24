@@ -280,15 +280,23 @@ func _emit_triangle(
 		return
 	normal = normal.normalized()
 
-	for world_point in [a, b, c]:
-		vertices.append(world_point - chunk_origin)
-		normals.append(normal)
-		var depth := get_surface_height(world_point.x, world_point.z) - world_point.y
-		var surface_color := Color(0.31, 0.42, 0.22)
-		if depth > 1.8:
-			surface_color = Color(0.39, 0.27, 0.17)
-		if depth > 6.0:
-			surface_color = Color(0.25, 0.23, 0.22)
-		if world_point.y < -6.0:
-			surface_color = Color(0.19, 0.20, 0.22)
-		colors.append(surface_color)
+	vertices.append(a - chunk_origin)
+	vertices.append(b - chunk_origin)
+	vertices.append(c - chunk_origin)
+	normals.append(normal)
+	normals.append(normal)
+	normals.append(normal)
+	colors.append(_surface_color(a))
+	colors.append(_surface_color(b))
+	colors.append(_surface_color(c))
+
+
+func _surface_color(world_point: Vector3) -> Color:
+	var depth: float = get_surface_height(world_point.x, world_point.z) - world_point.y
+	if world_point.y < -6.0:
+		return Color(0.19, 0.20, 0.22)
+	if depth > 6.0:
+		return Color(0.25, 0.23, 0.22)
+	if depth > 1.8:
+		return Color(0.39, 0.27, 0.17)
+	return Color(0.31, 0.42, 0.22)
