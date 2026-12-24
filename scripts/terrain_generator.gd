@@ -64,7 +64,7 @@ func generate(world_seed: int = 20261224) -> void:
 	terrain_material.uv1_world_triplanar = true
 	terrain_material.uv1_scale = Vector3(0.28, 0.28, 0.28)
 	terrain_material.uv1_triplanar_sharpness = 4.0
-	terrain_material.texture_repeat = BaseMaterial3D.TEXTURE_REPEAT_ENABLED
+	terrain_material.texture_repeat = true
 	terrain_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 
