@@ -226,10 +226,14 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	for _frame in range(4):
+	# One weapon impact can touch more than four chunks. Let the real rebuild
+	# queue drain instead of assuming a fixed number of affected neighbors.
+	for _frame in range(32):
+		if terrain.get("pending_rebuilds").is_empty():
+			break
 		await process_frame
 	if not terrain.get("pending_rebuilds").is_empty():
-		push_error("WORMING_SMOKE: queued chunk rebuilds did not drain")
+		push_error("WORMING_SMOKE: queued chunk rebuilds did not drain within the frame budget")
 		quit(1)
 		return
 
