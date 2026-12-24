@@ -193,19 +193,25 @@ func _grid_position(gx: int, gy: int, gz: int) -> Vector3:
 
 
 func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> float:
-	# There is no top terrain plane or outdoor surface in this world. The
-	# volume is solid rock, and the 3D-noise field cuts the cave network through it.
+	# There is no top terrain plane or outdoor surface. This is a solid-rock
+	# volume, with the 3D-noise field carving a connected network of caves.
 	var tunnel_a: float = cave_tunnel_noise.get_noise_3d(point.x, point.y, point.z)
 	var tunnel_b: float = cave_cross_noise.get_noise_3d(point.x, point.y, point.z)
 	var chamber_value: float = cave_chamber_noise.get_noise_3d(point.x, point.y, point.z)
 
-	# Chamber noise widens existing tunnels instead of producing isolated holes.
 	var chamber_strength := clampf((chamber_value + 0.05) / 0.85, 0.0, 1.0)
 	var tunnel_width := lerpf(0.13, 0.23, chamber_strength)
 	var density: float = (maxf(absf(tunnel_a), absf(tunnel_b)) - tunnel_width) * 10.0
 
-	# Close the outer boundary of the playable rock volume. This is a world
-	# limit, not a walkable surface: caves cannot leak into the void at chunk edges.
+	# Keep the immediate starter area solid before carving the guaranteed room.
+	var spawn_distance := Vector2(
+		point.x - SPAWN_CAVE_CENTER.x,
+		point.z - SPAWN_CAVE_CENTER.y
+	).length()
+	if spawn_distance <= SPAWN_SAFE_RADIUS:
+		density = maxf(density, 2.0)
+
+	# The bounds are closed rock walls, not a terrain surface or outdoor floor.
 	var edge_x := minf(point.x - ORIGIN.x, ORIGIN.x + WORLD_WIDTH - point.x)
 	var edge_z := minf(point.z - ORIGIN.z, ORIGIN.z + WORLD_DEPTH - point.z)
 	var edge_y := minf(point.y - WORLD_BOTTOM, WORLD_TOP - point.y)
@@ -213,7 +219,7 @@ func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> floa
 	var boundary_field := (WORLD_EDGE_MARGIN - edge_distance) * 2.5
 	density = maxf(density, boundary_field)
 
-	# The starter chamber and its exit tunnel are guaranteed to exist.
+	# Guaranteed starter chamber with a flat, destructible floor.
 	var spawn_center := get_spawn_cave_center(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y)
 	var chamber_local := Vector3(
 		(point.x - spawn_center.x) / SPAWN_CAVE_HALF_WIDTH,
@@ -222,36 +228,27 @@ func _density_at(point: Vector3, chunk_key: Vector2i = Vector2i(-1, -1)) -> floa
 	)
 	var ellipsoid_field := (chamber_local.length() - 1.0) * SPAWN_CAVE_HALF_HEIGHT
 	var floor_field := get_spawn_cave_floor_y(SPAWN_CAVE_CENTER.x, SPAWN_CAVE_CENTER.y) - point.y
-	var chamber_field := maxf(ellipsoid_field, floor_field)
-	density = minf(density, chamber_field)
+	density = minf(density, maxf(ellipsoid_field, floor_field))
 
+	# Its exit tunnel connects the starter room to the wider cave system.
 	var tunnel_start_x := spawn_center.x + SPAWN_CAVE_HALF_WIDTH * 0.72
 	var tunnel_end_x := spawn_center.x + SPAWN_TUNNEL_LENGTH
 	if point.x >= tunnel_start_x and point.x <= tunnel_end_x:
 		var nearest_tunnel_x := clampf(point.x, tunnel_start_x, tunnel_end_x)
 		var tunnel_center := Vector3(nearest_tunnel_x, spawn_center.y, spawn_center.z)
-		var starter_tunnel_field := point.distance_to(tunnel_center) - SPAWN_TUNNEL_RADIUS
-		density = minf(density, starter_tunnel_field)
+		density = minf(density, point.distance_to(tunnel_center) - SPAWN_TUNNEL_RADIUS)
 
-	# Keep a small solid buffer around spawn so the generated noise cannot
-	# merge random pockets into the starter room.
-	var spawn_distance := Vector2(
-		point.x - SPAWN_CAVE_CENTER.x,
-		point.z - SPAWN_CAVE_CENTER.y
-	).length()
-	if spawn_distance > SPAWN_SAFE_RADIUS:
-		density = minf(density, (maxf(absf(tunnel_a), absf(tunnel_b)) - tunnel_width) * 10.0)
-
+	# Only inspect dig spheres touching this chunk while rebuilding its mesh.
 	var dig_list: Array = removed_spheres
 	if chunk_key.x >= 0 and chunk_key.y >= 0:
 		dig_list = removed_by_chunk.get(chunk_key, [])
+	else:
+		dig_list = removed_by_chunk.get(_world_to_chunk(point), [])
 	for removed in dig_list:
 		var center := Vector3(removed.x, removed.y, removed.z)
-		var carve_distance: float = point.distance_to(center) - removed.w
-		density = minf(density, carve_distance)
+		density = minf(density, point.distance_to(center) - removed.w)
 
 	return density
-
 
 func dig(world_position: Vector3, radius: float = 2.6) -> void:
 	var safe_radius: float = clampf(radius, 1.25, 5.0)
