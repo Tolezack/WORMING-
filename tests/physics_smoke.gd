@@ -57,12 +57,21 @@ func _run_test() -> void:
 		return
 
 	var surface_y: float = terrain.call("get_surface_height", player.global_position.x, player.global_position.z)
-	for depth in [8.0, 15.0, 23.0]:
-		var sample := Vector3(player.global_position.x, surface_y - depth, player.global_position.z)
-		if float(terrain.call("_density_at", sample)) <= 0.0:
-			push_error("WORMING_SMOKE: spawn safety column contains a cave")
+	if surface_y - player.global_position.y < 10.0:
+		push_error("WORMING_SMOKE: player still spawns on the surface")
+		quit(1)
+		return
+	for height in [0.12, 0.38, 0.70, 0.98]:
+		var body_sample := player.global_position + Vector3(0.0, height, 0.0)
+		if float(terrain.call("_density_at", body_sample)) >= 0.0:
+			push_error("WORMING_SMOKE: starter cave does not contain the player capsule")
 			quit(1)
 			return
+	var roof_sample := Vector3(player.global_position.x, surface_y - 7.0, player.global_position.z)
+	if float(terrain.call("_density_at", roof_sample)) <= 0.0:
+		push_error("WORMING_SMOKE: starter cavern roof is open to the surface")
+		quit(1)
+		return
 
 	for _frame in range(40):
 		await physics_frame
@@ -103,25 +112,47 @@ func _run_test() -> void:
 		quit(1)
 		return
 
-	var current_surface_y: float = terrain.call("get_surface_height", player.global_position.x, player.global_position.z)
-	var underground_point := Vector3(player.global_position.x, current_surface_y - 10.0, player.global_position.z)
-	terrain.call("dig", underground_point, 2.0)
-	if float(terrain.call("_density_at", underground_point)) >= 0.0:
+	var wall_x := 15.0
+	var wall_z := 18.0
+	var wall_surface_y: float = terrain.call("get_surface_height", wall_x, wall_z)
+	var wall_point := Vector3(wall_x, wall_surface_y - 12.5, wall_z)
+	if float(terrain.call("_density_at", wall_point)) <= 0.0:
+		push_error("WORMING_SMOKE: digging test did not find solid underground rock")
+		quit(1)
+		return
+	terrain.call("dig", wall_point, 2.0)
+	if float(terrain.call("_density_at", wall_point)) >= 0.0:
 		push_error("WORMING_SMOKE: underground dig did not remove solid terrain")
 		quit(1)
 		return
-	var spawn_surface_point := Vector3(player.global_position.x, current_surface_y, player.global_position.z)
-	if float(terrain.call("_density_at", spawn_surface_point)) < -0.001:
+	var wall_surface_point := Vector3(wall_x, wall_surface_y, wall_z)
+	if float(terrain.call("_density_at", wall_surface_point)) < -0.001:
 		push_error("WORMING_SMOKE: underground dig incorrectly removed the surface")
 		quit(1)
 		return
 	var removed_spheres: Array[Vector4] = terrain.get("removed_spheres")
-	if terrain.call("_surface_intersects_dig", player.global_position.x, player.global_position.z, current_surface_y, removed_spheres.back()):
+	if terrain.call("_surface_intersects_dig", wall_x, wall_z, wall_surface_y, removed_spheres.back()):
 		push_error("WORMING_SMOKE: underground dig opened a surface hole")
 		quit(1)
 		return
 
-	print("WORMING_SMOKE_OK: grounded; moved %.2f units; correct mesh winding; first-person only; underground dig kept surface solid" % moved_distance)
+	# Deliberately put the character inside nearby solid rock. Recovery must
+	# find the last safe location or return the player to the starter cavern.
+	var embedded_position := Vector3(6.0, surface_y - 12.5, 18.0)
+	if float(terrain.call("_density_at", embedded_position + Vector3(0.0, 0.55, 0.0))) <= 0.0:
+		push_error("WORMING_SMOKE: overlap recovery test position is not solid")
+		quit(1)
+		return
+	player.global_position = embedded_position
+	player.call("recover_from_terrain_edit")
+	for _frame in range(5):
+		await physics_frame
+	if not player.call("is_capsule_position_clear", player.global_position):
+		push_error("WORMING_SMOKE: player remained trapped inside terrain after recovery")
+		quit(1)
+		return
+
+	print("WORMING_SMOKE_OK: subterranean spawn; moved %.2f units; correct mesh winding; first-person only; safe dig; trapped-player recovery" % moved_distance)
 	quit(0)
 
 
