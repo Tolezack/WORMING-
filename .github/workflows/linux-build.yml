@@ -28,7 +28,14 @@ jobs:
         run: godot --headless --editor --path . --quit
 
       - name: Validate game startup
-        run: godot --headless --path . --quit-after 4
+        shell: bash
+        run: |
+          set -o pipefail
+          godot --headless --path . --quit-after 6 2>&1 | tee /tmp/worming-startup.log
+          if grep -E "SCRIPT ERROR:|Parse Error:|Compile Error:|Failed to load script" /tmp/worming-startup.log; then
+            echo "GDScript errors were found during startup."
+            exit 1
+          fi
 
       - name: Export Linux executable
         run: |
