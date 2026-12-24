@@ -122,6 +122,20 @@ func _build_world() -> void:
 	add_child(terrain)
 	terrain.generate(WORLD_SEED)
 
+	# Temporary marker to isolate camera visibility.
+	var marker := MeshInstance3D.new()
+	marker.name = "DEBUG_CAVE_VISIBILITY_MARKER"
+	var marker_mesh := BoxMesh.new()
+	marker_mesh.size = Vector3(2.4, 4.0, 1.2)
+	marker.mesh = marker_mesh
+	marker.position = Vector3(0.0, -13.7, -9.0)
+	marker.layers = 1
+	var marker_material := StandardMaterial3D.new()
+	marker_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	marker_material.albedo_color = Color(1.0, 0.08, 0.04)
+	marker.material_override = marker_material
+	add_child(marker)
+
 
 func _spawn_player() -> void:
 	player = PLAYER.new()
