@@ -270,11 +270,48 @@ func _build_chunk(chunk_x: int, chunk_z: int) -> void:
 	chunk.add_child(visual)
 
 	var concave := ConcavePolygonShape3D.new()
+	concave.backface_collision_enabled = true
 	concave.set_faces(vertices)
 	var collision := CollisionShape3D.new()
-	collision.name = "TerrainCollision"
+	collision.name = "CavernSurfaceCollision"
 	collision.shape = concave
 	chunk.add_child(collision)
+
+	# Stable walkable ground: a 1-unit heightfield is layered over the
+	# volumetric mesh. NAN vertices are removed when the player digs.
+	var height_map := HeightMapShape3D.new()
+	height_map.map_width = CELLS_PER_CHUNK * 2 + 1
+	height_map.map_depth = CELLS_PER_CHUNK * 2 + 1
+	var height_data := PackedFloat32Array()
+	for map_z in range(height_map.map_depth):
+		for map_x in range(height_map.map_width):
+			var world_x: float = chunk_origin.x + float(map_x)
+			var world_z: float = chunk_origin.z + float(map_z)
+			var surface_height: float = get_surface_height(world_x, world_z)
+			var is_dug := false
+			for removed in removed_spheres:
+				var horizontal_distance := Vector2(
+					world_x - removed.x,
+					world_z - removed.z
+				).length()
+				if horizontal_distance < removed.w:
+					is_dug = true
+					break
+			if is_dug:
+				height_data.append(NAN)
+			else:
+				height_data.append(surface_height - chunk_origin.y)
+	height_map.map_data = height_data
+
+	var walk_collision := CollisionShape3D.new()
+	walk_collision.name = "SurfaceWalkCollision"
+	walk_collision.shape = height_map
+	walk_collision.position = Vector3(
+		CHUNK_WORLD_SIZE * 0.5,
+		0.0,
+		CHUNK_WORLD_SIZE * 0.5
+	)
+	chunk.add_child(walk_collision)
 
 	add_child(chunk)
 	chunk_nodes[key] = chunk

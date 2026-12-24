@@ -184,20 +184,20 @@ func _build_face() -> void:
 
 	for side in [-1.0, 1.0]:
 		var eye := _sphere(0.145, white)
-		eye.position = Vector3(side * 0.205, 0.205, -0.305)
+		eye.position = Vector3(side * 0.19, 0.09, -0.54)
 		attachment.add_child(eye)
 
 		var pupil := _sphere(0.071, black)
-		pupil.position = Vector3(side * 0.205, 0.215, -0.432)
+		pupil.position = Vector3(side * 0.19, 0.10, -0.67)
 		attachment.add_child(pupil)
 
 		var glint := _sphere(0.024, glint_material)
-		glint.position = Vector3(side * 0.225 - 0.025, 0.245, -0.488)
+		glint.position = Vector3(side * 0.19 - 0.025, 0.14, -0.735)
 		attachment.add_child(glint)
 
 	var mouth := _sphere(0.12, black)
 	mouth.scale = Vector3(1.25, 0.36, 0.6)
-	mouth.position = Vector3(0.0, -0.245, -0.405)
+	mouth.position = Vector3(0.0, -0.16, -0.55)
 	attachment.add_child(mouth)
 
 
