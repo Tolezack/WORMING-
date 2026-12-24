@@ -32,6 +32,7 @@ func _setup_input() -> void:
 	_add_key_action("weapon_2", KEY_2)
 	_add_key_action("weapon_3", KEY_3)
 	_add_key_action("pause", KEY_ESCAPE)
+	_add_key_action("toggle_view", KEY_V)
 	_add_mouse_action("fire", MOUSE_BUTTON_LEFT)
 	_add_mouse_action("dig", MOUSE_BUTTON_RIGHT)
 
@@ -125,7 +126,7 @@ func _create_hud() -> void:
 	layer.add_child(subtitle)
 
 	var help := Label.new()
-	help.text = "WASD MOVE   SPACE JUMP   LMB FIRE   RMB DIG   R RELOAD   1 / 2 / 3 WEAPONS   ESC CURSOR"
+	help.text = "WASD MOVE   SPACE JUMP   LMB FIRE   RMB DIG   R RELOAD   1 / 2 / 3 WEAPONS   V BODY VIEW   ESC CURSOR"
 	help.position = Vector2(250.0, 22.0)
 	help.size = Vector2(1000.0, 26.0)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
