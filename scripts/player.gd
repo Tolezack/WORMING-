@@ -30,6 +30,7 @@ var fire_timer := 0.0
 var dig_timer := 0.0
 var reloading := false
 var is_dead := false
+var third_person_view := false
 var spawn_position := Vector3(0.0, 6.0, 0.0)
 
 var camera: Camera3D
@@ -94,6 +95,20 @@ func _input(event: InputEvent) -> void:
 		switch_weapon(2)
 	elif event.is_action_pressed("reload"):
 		reload_weapon()
+	elif event.is_action_pressed("toggle_view"):
+		_toggle_view()
+
+
+func _toggle_view() -> void:
+	third_person_view = not third_person_view
+	if third_person_view:
+		camera.position = Vector3(0.0, 1.35, 4.8)
+		camera.rotation.x = clampf(camera.rotation.x - deg_to_rad(12.0), deg_to_rad(-82.0), deg_to_rad(82.0))
+		camera.cull_mask = 3
+	else:
+		camera.position = Vector3(0.0, 0.38, -0.28)
+		camera.rotation.x = clampf(camera.rotation.x + deg_to_rad(12.0), deg_to_rad(-82.0), deg_to_rad(82.0))
+		camera.cull_mask = 1
 
 
 func _physics_process(delta: float) -> void:
