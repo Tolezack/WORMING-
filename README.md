@@ -1,93 +1,135 @@
-# WORMING TAS
+# VTube Layers
 
-WORMING TAS is a native Rust desktop application for Linux focused on tool-assisted speedruns (TAS), deterministic input playback, visual inspection and experimental game-state search.
+Editor 2D de avatar para Linux com camadas PNG/GIF, articulações, rastreamento facial, fundo chroma e detecção local de fala.
 
-The old Godot worm-shooter prototype has been replaced by this application.
+## Executar no CachyOS (Fish)
 
-## Current features
+```fish
+./run.sh
+```
 
-- RetroArch Network Control Interface (UDP) connection.
-- Remote pause/resume, reset, frame advance, fast-forward and save-state commands.
-- Frame-based TAS editor with JSON import/export.
-- Global keyboard recording and key-state playback.
-- Frame-step playback for deterministic testing and turbo playback for quick runs.
-- Screen capture with perceptual difference hash, average luminance, edge strength and color entropy.
-- Optional OCR via Tesseract for common victory messages.
-- Read-only RetroArch core memory inspection when the selected core exposes a memory map.
-- Experimental genetic search: restores a save state, tests candidate button sequences and ranks screenshots.
+Se o ambiente com uv e Python 3.12 já estiver criado:
 
-## Linux / CachyOS
+```fish
+source .venv/bin/activate.fish
+python vtube_layers.py
+```
 
-Install system libraries and Rust:
+Para o microfone, o sistema precisa do PortAudio. No CachyOS:
 
-~~~bash
-sudo pacman -S --needed base-devel rust pkgconf \
-  libx11 libxtst libxcb libxcb-randr libxcb-shape libxcb-xfixes \
-  libxkbcommon libwayland tesseract
-~~~
+```bash
+sudo pacman -S portaudio
+```
 
-Build and run:
+## Fundo verde
 
-~~~bash
-cargo build --release
-cargo run --release
-~~~
+Em **Fundo do canvas**, escolha Verde chroma, Cinza escuro ou Preto. O verde chroma é a opção inicial. O fundo é apenas a visualização do canvas dentro do editor; esta versão ainda não envia vídeo para OBS nem cria uma câmera virtual.
 
-The binary is created at target/release/worming-tas.
+## Detecção de fala e troca automática de camadas
 
-## RetroArch setup
+Abra a aba **Microfone / detecção de fala** na área inferior e inicie o microfone. A detecção é local, não grava nem transmite o áudio. Escolha o dispositivo, ajuste a sensibilidade e o tempo para manter a camada depois que a fala termina.
 
-Enable Settings → Network → Network Commands.
+Em cada camada, no painel **Fala e animação da camada**, escolha também **Suavidade da troca por voz** para fazer a camada aparecer/desaparecer gradualmente, sem corte seco. Valores menores deixam a transição rápida; valores maiores fazem um fade mais longo.
 
-Or add the following to retroarch.cfg:
+Em cada camada, no painel **Fala e animação da camada**, escolha:
 
-~~~ini
-network_cmd_enable = "true"
-network_cmd_port = "55355"
-~~~
+- **Normal**: permanece conforme a caixa de visibilidade da lista.
+- **Mostrar quando falar**: fica escondida no silêncio e aparece durante a fala.
+- **Ocultar quando falar**: fica visível no silêncio e some durante a fala.
 
-Keep RetroArch running with a game loaded, then connect to 127.0.0.1:55355 in WORMING TAS.
+Exemplo para alternar a boca: configure a camada da boca fechada como **Ocultar quando falar** e a camada da boca aberta como **Mostrar quando falar**. As duas continuam respeitando a caixa de visibilidade da lista.
 
-The app uses RetroArch's UDP control interface for emulator operations. Keyboard playback is sent to the focused desktop application. The game window must have focus, and its RetroArch keyboard bindings must match the profile shown in the editor.
+Filtros disponíveis: desligado, corte de graves em 80 Hz, ou corte de graves com gate adaptativo. O gate aprende o ruído de fundo no início e tenta evitar que ventilador/ruído constante disparem a troca. Esses filtros afetam a análise de detecção de fala; não limpam uma faixa de áudio para gravação ou transmissão.
 
-### Default keyboard profile
+## Animações por camada
 
-| TAS input | Keyboard |
-|---|---|
-| Up / Down / Left / Right | Arrow keys |
-| A / B / X / Y | X / Z / S / A |
-| L / R | Q / W |
-| Start / Select | Enter / Right Shift |
+Em **Animação**, selecione Nenhuma, Pulinho, Aumentar claridade ou Pulinho + claridade. **Intensidade** controla a força do efeito. Cada camada pode ter uma animação diferente.
 
-Change the RetroArch input bindings to match this profile, or adapt the mappings in src/input.rs.
+## Rastreamento facial por camada
 
-## Recording notes
+Selecione uma camada e escolha **Controlar com** para definir o sinal facial: olhar X/Y de cada olho, olhar combinado X + Y, piscar de cada olho, boca, sobrancelhas, cabeça ou inclinação. Para acompanhar o olhar nas duas direções, escolha **Olhar esquerdo X + Y**, **Olhar direito X + Y** ou **Olhar ambos X + Y** e use **Aplicar como → Posição X + Y**. Para travar um eixo, escolha **Posição X** ou **Posição Y**. **Movimento horizontal** e **Movimento vertical** definem separadamente a distância máxima do olhar em cada direção. Também é possível usar os sinais individuais X/Y já existentes. Configure os limites de movimento e a estabilidade anti-tremedeira. A detecção usa os landmarks da íris do MediaPipe com `refine_landmarks=True`.
 
-Global key recording currently depends on the desktop input backend. X11 is the most compatible path for global keyboard hooks. On Wayland, the desktop compositor may restrict global event capture or synthetic input; use a supported XWayland session or a future native portal/libei adapter.
+## Editor
 
-## Experimental agent
+- Importa PNG e GIF animado.
+- Arrasta partes no canvas; setas movem 1 px e Shift+seta 10 px.
+- Pivô amarelo arrastável e editável por coordenadas.
+- Reordena camadas arrastando a lista.
+- Salva as configurações em `.vtl`, incluindo fundo, animação e regras de fala.
 
-The agent creates short button sequences, saves the current RetroArch state, reloads that state for each candidate, steps through the candidate and scores the resulting screenshot.
+Os arquivos de imagem são referenciados pelo caminho original; mantenha-os no mesmo local para reabrir o projeto.
 
-When Tesseract is installed, common strings such as YOU WIN, VICTORY, GAME CLEAR and LEVEL COMPLETE are treated as victory signals. Otherwise, only visual heuristics are available.
+## Esticar e comprimir partes (squash and stretch)
 
-This is not a universal game-solving AI. Arbitrary games have different rules, controls, hidden state and win conditions. Strong solving requires a game-specific adapter, known memory addresses, an emulator core that exposes state, or a reliable objective detector. The visual score can prefer a visually complex screen without that screen being a win.
+No painel **Movimento / limites**, cada camada tem os controles **Deformação** e **Intensidade do esticamento**. A deformação usa o mesmo sinal escolhido em **Controlar com**:
 
-The agent needs a loaded game and a valid save-state slot. It saves the current state before searching, then repeatedly loads that slot. Use a disposable save slot if you want to preserve another checkpoint.
+- **Esticar horizontal (X)**: aumenta a largura conforme o sinal vai do mínimo ao máximo.
+- **Esticar vertical (Y)**: aumenta a altura conforme o sinal vai do mínimo ao máximo.
+- **Elástico horizontal**: aumenta X e comprime Y proporcionalmente.
+- **Elástico vertical**: aumenta Y e comprime X proporcionalmente.
 
-## TAS file format
+Exemplo: selecione a camada da boca, escolha **Boca abrir/fechar**, depois **Esticar vertical (Y)**. A boca cresce verticalmente quando abre; ajuste a intensidade para definir o quanto ela estica. Para olhos, selecione o sinal de abrir/fechar do olho correspondente. Em sinais de abertura, o padrão é 0 = fechado e 1 = aberto; é possível inverter a direção trocando a entrada mínima e máxima. O valor fica salvo no projeto `.vtl`.
 
-A .tas.json file contains a versioned macro. Every frame stores the set of buttons held during that frame. This keeps playback explicit and makes files easy to inspect, diff and version.
+## Física secundária por camada
 
-## Roadmap
+No painel **Física por camada**, escolha uma função para cada PNG/GIF: **Cabelo**, **Franja**, **Roupa**, **Acessório**, **Cauda** ou **Personalizada**. Cada opção aplica um ajuste inicial de elasticidade, amortecimento e limites. Você também pode escolher o movimento: balanço rotacional, atraso horizontal, atraso vertical ou uma combinação.
 
-- Native Wayland input capture/injection through portals/libei.
-- Per-game adapters for memory maps, objective functions and checkpoint control.
-- OCR templates and user-defined target regions.
-- More efficient batched frame stepping and emulator-native input injection.
-- Search strategies that combine memory state, visual observations and replay checkpoints.
-- TAS comparison, branching timelines and input-diff visualization.
+A física não precisa detectar o cabelo nem qualquer parte física pela câmera. Ela usa a mudança de posição, aceleração e inclinação da cabeça estimadas pelo FaceMesh para criar inércia na camada selecionada. Configure o pivô amarelo na raiz do cabelo/franja ou no ponto em que o acessório se prende ao avatar. Ao parar de se mover, a camada oscila e volta suavemente à posição de repouso.
 
-## Build checks
+- **Intensidade**: força geral da reação.
+- **Elasticidade**: velocidade com que a camada tenta acompanhar o movimento.
+- **Amortecimento**: quanto a oscilação perde força a cada balanço.
+- **Limite de rotação/deslocamento**: evita que a camada se mova além do desejado.
 
-GitHub Actions runs formatting checks, unit tests and a release build on every push to main.
+A física usa movimento da cabeça/parte superior estimado pela webcam; esta versão ainda não faz rastreamento de tronco/corpo inteiro. Os valores são salvos em cada projeto `.vtl`.
+
+
+## Conectar camadas / hierarquia
+
+No painel **Conectar camada a outra**, escolha a camada que será o pai. Exemplo: selecione a camada **Cabelo** e escolha **Cabeça** em “Esta camada acompanha”. O cabelo passa a herdar deslocamento, rotação e escala da cabeça, então continua preso ao avatar quando a cabeça se move. A camada conectada mantém seu próprio pivô, posição relativa, deformação e física secundária: ela pode atrasar e balançar sem se desprender. É possível criar hierarquias (por exemplo, acessório ligado ao cabelo, cabelo ligado à cabeça), mas não ciclos. Ao remover uma camada-pai, as camadas filhas são soltas mantendo sua posição atual. A hierarquia é salva no arquivo `.vtl`.
+
+## Esmagar / deformação inversa
+
+Além de esticar, há modos **Esmagar horizontal** e **Esmagar vertical**, que comprimem o eixo escolhido conforme o sinal facial muda. Os modos **Elástico inverso horizontal/vertical** comprimem um eixo enquanto expandem o outro. Ajuste a intensidade para controlar a deformação. Exemplo: em uma camada de boca, selecione `Boca abrir/fechar` e `Esmagar vertical` para comprimir a imagem quando o sinal avança; inverta a entrada mínima/máxima para inverter quando isso acontece.
+
+A deformação agora é aplicada **ao redor do pivô amarelo**. O ponto de pivô permanece fixo durante o esmagamento/esticamento; por exemplo, um olho comprimido verticalmente não deve mais deslizar para cima só porque sua escala Y diminuiu. Posicione o pivô no centro visual do olho para esmagar em torno desse centro.
+
+## Suavidade independente de ida e volta
+
+Cada camada tem **Suavidade ao mover** e **Suavidade ao voltar**, medidas em segundos. Valores menores reagem mais rapidamente; valores maiores fazem a camada acelerar e retornar de forma mais gradual. A suavidade de retorno é separada para evitar que olhos, boca, cabelo ou acessórios voltem bruscamente à posição neutra. A **Suavidade da troca por voz** também faz fade nas camadas de boca/expressão. Use `0` para resposta imediata. Os valores são armazenados por camada no `.vtl`.
+
+
+### Direção fixa do esmagamento dos olhos
+
+Nos sinais **Olho esquerdo abrir/fechar**, **Olho direito abrir/fechar** e **Ambos olhos abrir/fechar**, o valor usado pela deformação é o fechamento detectado diretamente: `0 = aberto` e `1 = fechado`. Assim, o modo **Esmagar vertical (Y diminui)** sempre reduz a altura quando o olho fecha, mesmo que um projeto antigo tenha ficado com Entrada mínima/máxima invertidas. A faixa de entrada continua controlando os outros movimentos da camada.
+
+
+## Esmagar sem mover e estabilidade anti-tremedeira
+
+Na seção **Movimento / limites**, a opção **Esmagar sem mover a camada** faz com que, durante os modos de compressão (Esmagar ou Elástico inverso), o sinal facial controle somente a deformação: ele não aplica deslocamento X/Y, rotação ou escala uniforme à camada. A camada continua acompanhando a camada-pai quando está conectada. O ponto de pivô é mantido fixo por uma transformação geométrica ancorada diretamente nas coordenadas locais do pivô. Isso evita que um olho comprimido suba ou desça, inclusive quando a camada está conectada a outra. A física secundária própria da camada também é pausada enquanto esse modo de esmagamento está ativo, para não deslocar o olho.
+
+**Estabilidade anti-tremedeira (%)** filtra pequenas oscilações dos landmarks e aplica uma zona morta por camada antes da deformação. Valores altos deixam a imagem mais estável, mas podem atrasar um pouco a resposta; valores baixos respondem mais rápido e podem deixar passar pequenas variações da webcam. O movimento da cabeça usado pela física também recebe filtragem e zona morta para reduzir vibração quando o rosto está parado.
+
+## Line Boil — linha viva / tremida
+
+Cada camada PNG pode ter um ciclo próprio de Line Boil no painel **Line Boil — linha viva / tremida**:
+
+- **Linha tremida (bordas):** cria pequenas variações locais nos contornos e linhas internas, sem deslocar a camada inteira.
+- **Desenho inteiro (micro ondulação):** aplica uma variação muito sutil também no interior do desenho.
+- **Quadros alternativos (1–8):** quantas versões alteradas entram entre as repetições do original. Com `1`, o ciclo é `original → variação → original`, como uma animação de dois desenhos.
+- **Intensidade da linha (pixels):** controla a quantidade de deformação; comece entre `0.4` e `1.0` para um efeito discreto.
+- **Velocidade (FPS):** controla a duração de cada desenho exibido. Experimente `4–8 FPS` para line boil tradicional.
+
+O efeito gera automaticamente camadas visuais alternativas como filhas da camada original. O temporizador alterna a visibilidade da arte original e das cópias conforme o FPS. A camada-base transparente permanece como âncora de transformação, então as cópias acompanham automaticamente posição, pivô, rotação, escala, conexões, opacidade e visibilidade da camada principal, sem fazer as camadas conectadas desaparecerem. Com uma alternativa, o ciclo visual é `original visível → cópia visível → original visível`. O número de cópias, a intensidade e o FPS são regenerados ao mudar as configurações e salvos no projeto `.vtl`. É aplicado a PNG estático; arquivos GIF continuam usando a animação própria. O processamento usa OpenCV e NumPy, já incluídos em `requirements.txt`.
+
+
+## Duplicar camada e variar os contornos
+
+No topo do painel de camadas existem duas opções:
+
+- **Duplicar camada** (`Ctrl+D`): cria uma cópia independente, exatamente sobre a original, mantendo posição, pivô, rastreamento, animações e configurações.
+- **Duplicar + variar bordas** (`Ctrl+Shift+D`): cria a cópia na mesma posição, mas aplica pequenas deformações locais nos contornos e linhas. Como as duas imagens ficam sobrepostas, aparecem diferenças sutis na borda, como dois desenhos quase iguais feitos quadro a quadro no Krita.
+
+A cópia pode ser ajustada no grupo **Cópia com variação de contorno**. Ative/desative a variação, ajuste **Intensidade da borda (px)** e use **Sortear outra variação** para gerar outro desenho de contorno. O efeito é determinístico por camada e é salvo no projeto `.vtl`, então a mesma cópia reaparece igual quando o projeto é aberto novamente. A camada original não é alterada.
+
+A variação funciona em PNG estático. GIF pode ser duplicado normalmente, mas não recebe essa alteração estática de contorno. Para visualizar a diferença, deixe a cópia acima da original e experimente intensidades entre `0.6` e `1.5 px`.
