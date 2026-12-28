@@ -2144,7 +2144,9 @@ class MainWindow(QMainWindow):
                     output_center = (l.output_min + l.output_max) * 0.5
                     output_radius = max(1.0, abs(l.output_max-output_center),
                                         abs(output_center-l.output_min))
-                    turn = self.clamp((output-output_center) / output_radius, -1.0, 1.0)
+                    # Webcam preview is mirrored; reverse the signed yaw so the
+                    # avatar's perspective follows the same left/right direction.
+                    turn = -self.clamp((output-output_center) / output_radius, -1.0, 1.0)
                     turn_strength = abs(turn)
                     l.target_track_scale_x = 1.0 - turn_strength * 0.36
                     l.target_track_scale_y = 1.0 + turn_strength * 0.055
