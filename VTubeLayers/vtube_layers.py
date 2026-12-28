@@ -702,7 +702,7 @@ class MainWindow(QMainWindow):
         self.head_perspective_amount = self.spin(0, 300, 160, 0, 5)
         self.head_perspective_amount.setToolTip(
             "Controla quanto a camada Cabeça estreita e inclina ao virar. "
-            "0 desativa a deformação; 100 é o padrão e valores maiores exageram o efeito."
+            "0 desativa a deformação; 100 é intensidade normal e 160 é o valor inicial reforçado."
         )
         self.squash_lock_position = QCheckBox("Esmagar sem mover a camada")
         self.squash_lock_position.setToolTip(
