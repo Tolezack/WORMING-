@@ -1229,7 +1229,16 @@ class MainWindow(QMainWindow):
             self.track_axis.setCurrentText("Posição X + Y")
             self.track_axis.blockSignals(False)
         elif value == "Automático pela parte" and self.role.currentText() == "Cabeça":
-            self.track_axis.setCurrentText("Perspectiva lateral")
+            layers = self.selected_layers_for_edit()
+            for layer in layers:
+                if not layer.head_perspective_migrated:
+                    layer.track_axis = "Perspectiva lateral"
+                    layer.head_perspective_migrated = True
+            active = self.selected()
+            if active is not None:
+                self.track_axis.blockSignals(True)
+                self.track_axis.setCurrentText(active.track_axis)
+                self.track_axis.blockSignals(False)
         self.update_motion_settings()
 
     def update_motion_settings(self, *_):
@@ -1870,9 +1879,9 @@ class MainWindow(QMainWindow):
                 layer.track_axis = "Perspectiva lateral"
                 layer.head_perspective_migrated = True
         active = self.selected()
-        if active is not None and active.role == "Cabeça" and active.track_signal == "Automático pela parte":
+        if active is not None:
             self.track_axis.blockSignals(True)
-            self.track_axis.setCurrentText("Perspectiva lateral")
+            self.track_axis.setCurrentText(active.track_axis)
             self.track_axis.blockSignals(False)
 
     def layer_visibility_changed(self, item):
