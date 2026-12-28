@@ -86,6 +86,7 @@ class AvatarLayer:
         self.main = main
         self.movie = None
         self.role = data.get("role", "Nenhum")
+        self.head_perspective_migrated = bool(data.get("head_perspective_migrated", False))
         self.sensitivity = float(data.get("sensitivity", 1.0))
         self.opacity = float(data.get("opacity", 1.0))
         self.visible = bool(data.get("visible", True))
@@ -682,7 +683,9 @@ class MainWindow(QMainWindow):
             "Para mover os olhos em duas direções, escolha Olhar esquerdo/direito/ambos X + Y "
             "e aplique como Posição X + Y. Escolha Posição X ou Posição Y para travar o outro eixo. "
             "Movimento horizontal e Movimento vertical controlam a distância máxima de cada eixo. "
-            "A estabilidade anti-tremedeira suaviza pequenas oscilações da íris."
+            "A estabilidade anti-tremedeira suaviza pequenas oscilações da íris. " 
+            "Na camada Cabeça, o modo automático usa a virada do rosto e Perspectiva lateral " 
+            "afina/inclina a imagem sem girar nem deslocar a camada."
         )
         gaze_help.setWordWrap(True); gaze_help.setStyleSheet("color:#aeb8c7;font-size:11px")
         mf.addRow(gaze_help)
@@ -1103,9 +1106,12 @@ class MainWindow(QMainWindow):
     def select_layer(self, row):
         if not (0 <= row < len(self.layers)): return
         l = self.layers[row]
-        # Upgrade old automatic head layers to the new non-rotating side-turn rig.
-        if l.role == "Cabeça" and l.track_signal == "Automático pela parte":
+        # Upgrade old automatic head layers once, while preserving later manual
+        # choices of tracking axis when the project is reopened.
+        if (l.role == "Cabeça" and l.track_signal == "Automático pela parte"
+                and not l.head_perspective_migrated):
             l.track_axis = "Perspectiva lateral"
+            l.head_perspective_migrated = True
         self.role.blockSignals(True); self.role.setCurrentText(l.role); self.role.blockSignals(False)
         self.track_signal.blockSignals(True); self.track_signal.setCurrentText(l.track_signal); self.track_signal.blockSignals(False)
         self.track_axis.blockSignals(True); self.track_axis.setCurrentText(l.track_axis); self.track_axis.blockSignals(False)
@@ -1217,11 +1223,13 @@ class MainWindow(QMainWindow):
                 layer.item.setOpacity(layer.opacity * layer.voice_alpha)
 
     def on_track_signal_changed(self, value):
-        """Choose two-axis output automatically for a combined gaze signal."""
+        """Choose a suitable output axis for combined gaze or automatic head tracking."""
         if value in ("Olhar esquerdo X + Y", "Olhar direito X + Y", "Olhar ambos X + Y"):
             self.track_axis.blockSignals(True)
             self.track_axis.setCurrentText("Posição X + Y")
             self.track_axis.blockSignals(False)
+        elif value == "Automático pela parte" and self.role.currentText() == "Cabeça":
+            self.track_axis.setCurrentText("Perspectiva lateral")
         self.update_motion_settings()
 
     def update_motion_settings(self, *_):
@@ -1857,8 +1865,10 @@ class MainWindow(QMainWindow):
             layer.role = role
             # The automatic head rig uses yaw-driven perspective, not rotation
             # or screen-position movement. Users can still choose another axis.
-            if role == "Cabeça" and layer.track_signal == "Automático pela parte":
+            if (role == "Cabeça" and layer.track_signal == "Automático pela parte"
+                    and not layer.head_perspective_migrated):
                 layer.track_axis = "Perspectiva lateral"
+                layer.head_perspective_migrated = True
         active = self.selected()
         if active is not None and active.role == "Cabeça" and active.track_signal == "Automático pela parte":
             self.track_axis.blockSignals(True)
@@ -2213,8 +2223,9 @@ class MainWindow(QMainWindow):
                 "physics_mode":l.physics_mode,"physics_action":l.physics_action,
                 "physics_intensity":l.physics_intensity,"physics_stiffness":l.physics_stiffness,
                 "physics_damping":l.physics_damping,"physics_max_angle":l.physics_max_angle,
-                "physics_max_offset":l.physics_max_offset})
-        return {"format":9,"background":self.background_mode.currentText(),"layers":data}
+                "physics_max_offset":l.physics_max_offset,
+                "head_perspective_migrated":l.head_perspective_migrated})
+        return {"format":10,"background":self.background_mode.currentText(),"layers":data}
 
     def save_project(self):
         if not self.project_path: return self.save_project_as()
