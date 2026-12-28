@@ -163,6 +163,10 @@ class AvatarLayer:
         self.physics_velocity_y = 0.0
         self.track_scale_x = 1.0
         self.track_scale_y = 1.0
+        self.track_shear_x = 0.0
+        self.track_shear_y = 0.0
+        self.target_track_shear_x = 0.0
+        self.target_track_shear_y = 0.0
         self.track_dx = 0.0
         self.track_dy = 0.0
         self.track_rotation = 0.0
@@ -243,6 +247,9 @@ class CameraPanel(QWidget):
         self.main = main
         self.cap = None
         self.mesh = None
+        # Calibrate head-turn tracking to the face's initial, neutral direction.
+        self.neutral_head_yaw = None
+        self.head_yaw_calibration = []
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_frame)
         layout = QVBoxLayout(self)
@@ -262,6 +269,8 @@ class CameraPanel(QWidget):
         if self.cap is not None:
             self.timer.stop(); self.cap.release(); self.cap = None; self.mesh = None
             self.start.setText("Iniciar rastreamento"); self.status.setText("Rastreamento desligado")
+            self.neutral_head_yaw = None
+            self.head_yaw_calibration = []
             self.main.reset_tracking_pose()
             return
         if not TRACKING_AVAILABLE:
@@ -278,6 +287,8 @@ class CameraPanel(QWidget):
         except Exception as exc:
             self.cap.release(); self.cap = None
             QMessageBox.warning(self, "MediaPipe", str(exc)); return
+        self.neutral_head_yaw = None
+        self.head_yaw_calibration = []
         self.timer.start(33); self.start.setText("Parar rastreamento")
         self.status.setText("Procurando rosto...")
 
@@ -297,6 +308,31 @@ class CameraPanel(QWidget):
             cx = (lm[33].x + lm[263].x) / 2
             cy = (lm[33].y + lm[263].y) / 2
             roll = math.degrees(math.atan2(lm[263].y-lm[33].y, lm[263].x-lm[33].x))
+            # Estimate actual left/right head yaw from the nose moving relative to
+            # the eye line. Translation of the whole face cancels out, and the dot
+            # product keeps the estimate stable when the head is tilted (roll).
+            eye_dx = lm[263].x - lm[33].x
+            eye_dy = lm[263].y - lm[33].y
+            eye_span = math.hypot(eye_dx, eye_dy) + 1e-6
+            eye_mid_x = (lm[33].x + lm[263].x) * 0.5
+            eye_mid_y = (lm[33].y + lm[263].y) * 0.5
+            nose_offset = (
+                (lm[1].x - eye_mid_x) * (eye_dx / eye_span)
+                + (lm[1].y - eye_mid_y) * (eye_dy / eye_span)
+            ) / eye_span
+            if self.neutral_head_yaw is None:
+                self.head_yaw_calibration.append(nose_offset)
+                if len(self.head_yaw_calibration) >= 15:
+                    self.neutral_head_yaw = sum(self.head_yaw_calibration) / len(self.head_yaw_calibration)
+                head_yaw = 0.0
+            else:
+                yaw_delta = nose_offset - self.neutral_head_yaw
+                dead_zone = 0.012
+                if abs(yaw_delta) <= dead_zone:
+                    yaw_delta = 0.0
+                else:
+                    yaw_delta -= math.copysign(dead_zone, yaw_delta)
+                head_yaw = max(-1.0, min(1.0, yaw_delta * 5.5))
             # Eye aspect ratio (both eyes) and mouth opening ratio, normalized.
             left_ear = (self.distance(lm[160], lm[144]) + self.distance(lm[158], lm[153])) / (2*self.distance(lm[33], lm[133]) + 1e-6)
             right_ear = (self.distance(lm[385], lm[380]) + self.distance(lm[387], lm[373])) / (2*self.distance(lm[362], lm[263]) + 1e-6)
@@ -321,7 +357,8 @@ class CameraPanel(QWidget):
             left_open = max(0.0, min(1.0, (left_ear - .10) / .19))
             right_open = max(0.0, min(1.0, (right_ear - .10) / .19))
             self.main.apply_tracking(cx, cy, roll, eye_open, mouth_open, brow_raise,
-                                     gaze_left, gaze_right, left_open, right_open, gaze_left_y, gaze_right_y)
+                                     gaze_left, gaze_right, left_open, right_open, gaze_left_y, gaze_right_y,
+                                     head_yaw)
             self.status.setText(f"Rosto detectado | olhos {eye_open:.0%} | boca {mouth_open:.0%} | sobrancelhas {brow_raise:.0%}")
         else:
             self.status.setText("Procurando rosto...")
@@ -605,9 +642,10 @@ class MainWindow(QMainWindow):
             "Olhar esquerdo X", "Olhar esquerdo Y", "Olhar direito X", "Olhar direito Y",
             "Olho esquerdo abrir/fechar", "Olho direito abrir/fechar", "Ambos olhos abrir/fechar",
             "Boca abrir/fechar", "Sobrancelha subir/descer", "Cabeça esquerda/direita",
-            "Cabeça cima/baixo", "Inclinação da cabeça"])
+            "Cabeça cima/baixo", "Inclinação da cabeça", "Virar cabeça esquerda/direita"])
         self.track_axis = QComboBox(); self.track_axis.addItems([
-            "Posição X + Y", "Posição X", "Posição Y", "Rotação", "Escala"])
+            "Posição X + Y", "Posição X", "Posição Y", "Rotação", "Escala",
+            "Perspectiva lateral"])
         self.signal_min = self.spin(-2, 2, -1, 2, .05); self.signal_max = self.spin(-2, 2, 1, 2, .05)
         self.output_min = self.spin(-1000, 1000, -25, 1); self.output_max = self.spin(-1000, 1000, 25, 1)
         self.stretch_mode = QComboBox(); self.stretch_mode.addItems([
@@ -1065,6 +1103,9 @@ class MainWindow(QMainWindow):
     def select_layer(self, row):
         if not (0 <= row < len(self.layers)): return
         l = self.layers[row]
+        # Upgrade old automatic head layers to the new non-rotating side-turn rig.
+        if l.role == "Cabeça" and l.track_signal == "Automático pela parte":
+            l.track_axis = "Perspectiva lateral"
         self.role.blockSignals(True); self.role.setCurrentText(l.role); self.role.blockSignals(False)
         self.track_signal.blockSignals(True); self.track_signal.setCurrentText(l.track_signal); self.track_signal.blockSignals(False)
         self.track_axis.blockSignals(True); self.track_axis.setCurrentText(l.track_axis); self.track_axis.blockSignals(False)
@@ -1615,15 +1656,18 @@ class MainWindow(QMainWindow):
 
         sx = max(0.01, l.track_scale_x)
         sy = max(0.01, l.track_scale_y)
+        shear_x = l.track_shear_x
+        shear_y = l.track_shear_y
         px = float(l.pivot.x())
         py = float(l.pivot.y())
-        # QTransform maps (x, y) to (sx*x + dx, sy*y + dy).
-        # Choosing dx=(1-sx)*px and dy=(1-sy)*py makes the pivot invariant:
-        # its local coordinate remains exactly (px, py) after the deformation.
+        # QTransform maps x'=sx*x+shear_x*y+dx and
+        # y'=shear_y*x+sy*y+dy. Include the shear terms in the translation
+        # so the configured pivot stays exactly fixed during the turn.
         squash_transform = QTransform(
-            sx, 0.0, 0.0,
-            0.0, sy, 0.0,
-            (1.0 - sx) * px, (1.0 - sy) * py, 1.0,
+            sx, shear_y, 0.0,
+            shear_x, sy, 0.0,
+            (1.0 - sx) * px - shear_x * py,
+            (1.0 - sy) * py - shear_y * px, 1.0,
         )
         l.item.setTransform(squash_transform, False)
 
@@ -1726,6 +1770,8 @@ class MainWindow(QMainWindow):
         layer.track_scale = ease(layer.track_scale, layer.target_track_scale, 1.0)
         layer.track_scale_x = ease(layer.track_scale_x, layer.target_track_scale_x, 1.0)
         layer.track_scale_y = ease(layer.track_scale_y, layer.target_track_scale_y, 1.0)
+        layer.track_shear_x = ease(layer.track_shear_x, layer.target_track_shear_x)
+        layer.track_shear_y = ease(layer.track_shear_y, layer.target_track_shear_y)
 
     def update_animations(self):
         now = time.monotonic()
@@ -1749,6 +1795,8 @@ class MainWindow(QMainWindow):
                 layer.target_track_scale = 1.0
                 layer.target_track_scale_x = 1.0
                 layer.target_track_scale_y = 1.0
+                layer.target_track_shear_x = 0.0
+                layer.target_track_shear_y = 0.0
         for l in self.layers:
             self.smooth_layer_tracking(l, dt)
             if l.boil_mode != "Desligado" and l.boil_variant_items and not l.is_gif:
@@ -1804,8 +1852,18 @@ class MainWindow(QMainWindow):
                 layer.pivot_handle.setPos(layer.pivot)
 
     def set_role(self, role):
-        for layer in self.selected_layers_for_edit():
+        layers = self.selected_layers_for_edit()
+        for layer in layers:
             layer.role = role
+            # The automatic head rig uses yaw-driven perspective, not rotation
+            # or screen-position movement. Users can still choose another axis.
+            if role == "Cabeça" and layer.track_signal == "Automático pela parte":
+                layer.track_axis = "Perspectiva lateral"
+        active = self.selected()
+        if active is not None and active.role == "Cabeça" and active.track_signal == "Automático pela parte":
+            self.track_axis.blockSignals(True)
+            self.track_axis.setCurrentText("Perspectiva lateral")
+            self.track_axis.blockSignals(False)
 
     def layer_visibility_changed(self, item):
         row=self.layer_list.row(item)
@@ -1885,7 +1943,8 @@ class MainWindow(QMainWindow):
     def clamp(v,lo,hi): return max(lo,min(hi,v))
 
     def apply_tracking(self,cx,cy,roll,eye_open,mouth_open,brow_raise,
-                       gaze_left=0.0,gaze_right=0.0,left_open=1.0,right_open=1.0,gaze_left_y=0.0,gaze_right_y=0.0):
+                       gaze_left=0.0,gaze_right=0.0,left_open=1.0,right_open=1.0,
+                       gaze_left_y=0.0,gaze_right_y=0.0,head_yaw=0.0):
         # Estimate movement from face-center changes. This drives secondary-motion
         # physics for hair/cloth/accessories without attempting to detect those parts.
         now = time.monotonic()
@@ -1936,6 +1995,7 @@ class MainWindow(QMainWindow):
             "Cabeça esquerda/direita":dx,
             "Cabeça cima/baixo":dy,
             "Inclinação da cabeça":max(-1.0,min(1.0,roll/35.0)),
+            "Virar cabeça esquerda/direita":self.clamp(head_yaw, -1.0, 1.0),
         }
         paired_gaze = {
             "Olhar esquerdo X + Y": (gaze_left, gaze_left_y),
@@ -1946,7 +2006,7 @@ class MainWindow(QMainWindow):
         for l in self.layers:
             signal=l.track_signal
             if signal=="Automático pela parte":
-                if l.role=="Cabeça": signal="Inclinação da cabeça"
+                if l.role=="Cabeça": signal="Virar cabeça esquerda/direita"
                 elif l.role=="Olho esquerdo": signal="Olho esquerdo abrir/fechar"
                 elif l.role=="Olho direito": signal="Olho direito abrir/fechar"
                 elif l.role=="Ambos os olhos": signal="Ambos olhos abrir/fechar"
@@ -2034,6 +2094,8 @@ class MainWindow(QMainWindow):
             l.target_track_dx = 0.0; l.target_track_dy = 0.0
             l.target_track_rotation = 0.0; l.target_track_scale = 1.0
             l.target_track_scale_x = 1.0; l.target_track_scale_y = 1.0
+            l.target_track_shear_x = 0.0
+            l.target_track_shear_y = 0.0
 
             squash_only = l.squash_lock_position and (
                 "Esmagar" in l.stretch_mode or "comprime" in l.stretch_mode
@@ -2056,6 +2118,19 @@ class MainWindow(QMainWindow):
                     l.target_track_rotation = output
                 elif l.track_axis=="Escala":
                     l.target_track_scale = max(.01, 1.0 + output/100.0)
+                elif l.track_axis=="Perspectiva lateral":
+                    # Simulate a head turning sideways without rotating or
+                    # translating the layer: narrow the face horizontally,
+                    # add a little vertical stretch and asymmetric perspective.
+                    output_center = (l.output_min + l.output_max) * 0.5
+                    output_radius = max(1.0, abs(l.output_max-output_center),
+                                        abs(output_center-l.output_min))
+                    turn = self.clamp((output-output_center) / output_radius, -1.0, 1.0)
+                    turn_strength = abs(turn)
+                    l.target_track_scale_x = 1.0 - turn_strength * 0.36
+                    l.target_track_scale_y = 1.0 + turn_strength * 0.055
+                    l.target_track_shear_x = turn * 0.055
+                    l.target_track_shear_y = turn * 0.18
 
             # Stretch/squash is independent from the positional/scale output.
             # Eye signals above are already canonical closure values: 0 = open,
@@ -2105,6 +2180,7 @@ class MainWindow(QMainWindow):
             l.target_track_dx = 0.0; l.target_track_dy = 0.0
             l.target_track_rotation = 0.0; l.target_track_scale = 1.0
             l.target_track_scale_x = 1.0; l.target_track_scale_y = 1.0
+            l.target_track_shear_x = 0.0; l.target_track_shear_y = 0.0
             l.filtered_tracking_signal = None
             l.filtered_tracking_signal_name = None
             l.filtered_tracking_signal_time = 0.0
