@@ -251,6 +251,7 @@ class CameraPanel(QWidget):
         # Calibrate head-turn tracking to the face's initial, neutral direction.
         self.neutral_head_yaw = None
         self.head_yaw_calibration = []
+        self.head_pose_is_side = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_frame)
         layout = QVBoxLayout(self)
@@ -260,9 +261,12 @@ class CameraPanel(QWidget):
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumHeight(130)
         self.preview.setStyleSheet("background:#17191f;border:1px solid #444;border-radius:6px")
+        self.head_pose_label = QLabel("Cabeça: aguardando rosto")
+        self.head_pose_label.setStyleSheet("color:#d8dee9;font-weight:600;padding:3px")
         self.start = QPushButton("Iniciar rastreamento")
         self.start.clicked.connect(self.toggle)
-        layout.addWidget(self.preview); layout.addWidget(self.status); layout.addWidget(self.start)
+        layout.addWidget(self.preview); layout.addWidget(self.status)
+        layout.addWidget(self.head_pose_label); layout.addWidget(self.start)
         if not TRACKING_AVAILABLE:
             self.status.setText("Rastreamento indisponível. Instale as dependências do requirements.txt.")
 
@@ -272,6 +276,8 @@ class CameraPanel(QWidget):
             self.start.setText("Iniciar rastreamento"); self.status.setText("Rastreamento desligado")
             self.neutral_head_yaw = None
             self.head_yaw_calibration = []
+            self.head_pose_is_side = False
+            self.head_pose_label.setText("Cabeça: —")
             self.main.reset_tracking_pose()
             return
         if not TRACKING_AVAILABLE:
@@ -290,6 +296,8 @@ class CameraPanel(QWidget):
             QMessageBox.warning(self, "MediaPipe", str(exc)); return
         self.neutral_head_yaw = None
         self.head_yaw_calibration = []
+        self.head_pose_is_side = False
+        self.head_pose_label.setText("Cabeça: calibrando...")
         self.timer.start(33); self.start.setText("Parar rastreamento")
         self.status.setText("Procurando rosto...")
 
@@ -326,6 +334,10 @@ class CameraPanel(QWidget):
                 if len(self.head_yaw_calibration) >= 15:
                     self.neutral_head_yaw = sum(self.head_yaw_calibration) / len(self.head_yaw_calibration)
                 head_yaw = 0.0
+                self.head_pose_is_side = False
+                self.head_pose_label.setText(
+                    f"Cabeça: calibrando de frente... {min(15, len(self.head_yaw_calibration))}/15"
+                )
             else:
                 yaw_delta = nose_offset - self.neutral_head_yaw
                 dead_zone = 0.012
@@ -334,6 +346,17 @@ class CameraPanel(QWidget):
                 else:
                     yaw_delta -= math.copysign(dead_zone, yaw_delta)
                 head_yaw = max(-1.0, min(1.0, yaw_delta * 5.5))
+
+                # Hysteresis prevents the label flickering when the face is
+                # near the boundary: enter side-view at 0.34, return to front
+                # only after the turn falls below 0.21.
+                if not self.head_pose_is_side and abs(head_yaw) >= 0.34:
+                    self.head_pose_is_side = True
+                elif self.head_pose_is_side and abs(head_yaw) <= 0.21:
+                    self.head_pose_is_side = False
+                self.head_pose_label.setText(
+                    "Cabeça: De lado" if self.head_pose_is_side else "Cabeça: De frente"
+                )
             # Eye aspect ratio (both eyes) and mouth opening ratio, normalized.
             left_ear = (self.distance(lm[160], lm[144]) + self.distance(lm[158], lm[153])) / (2*self.distance(lm[33], lm[133]) + 1e-6)
             right_ear = (self.distance(lm[385], lm[380]) + self.distance(lm[387], lm[373])) / (2*self.distance(lm[362], lm[263]) + 1e-6)
@@ -363,6 +386,8 @@ class CameraPanel(QWidget):
             self.status.setText(f"Rosto detectado | olhos {eye_open:.0%} | boca {mouth_open:.0%} | sobrancelhas {brow_raise:.0%}")
         else:
             self.status.setText("Procurando rosto...")
+            self.head_pose_is_side = False
+            self.head_pose_label.setText("Cabeça: aguardando rosto...")
         h, w, ch = frame.shape
         image = QImage(frame.data, w, h, ch*w, QImage.Format_RGB888).copy()
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
