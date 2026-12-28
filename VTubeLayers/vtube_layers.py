@@ -87,6 +87,8 @@ class AvatarLayer:
         self.movie = None
         self.role = data.get("role", "Nenhum")
         self.head_perspective_migrated = bool(data.get("head_perspective_migrated", False))
+        # How strongly the 2D head layer narrows and shears when turning.
+        self.head_perspective_amount = float(data.get("head_perspective_amount", 160.0))
         self.sensitivity = float(data.get("sensitivity", 1.0))
         self.opacity = float(data.get("opacity", 1.0))
         self.visible = bool(data.get("visible", True))
@@ -265,8 +267,11 @@ class CameraPanel(QWidget):
         self.head_pose_label.setStyleSheet("color:#d8dee9;font-weight:600;padding:3px")
         self.start = QPushButton("Iniciar rastreamento")
         self.start.clicked.connect(self.toggle)
+        self.recalibrate = QPushButton("Recalibrar olhando de frente")
+        self.recalibrate.clicked.connect(self.recalibrate_head_pose)
         layout.addWidget(self.preview); layout.addWidget(self.status)
-        layout.addWidget(self.head_pose_label); layout.addWidget(self.start)
+        layout.addWidget(self.head_pose_label)
+        layout.addWidget(self.start); layout.addWidget(self.recalibrate)
         if not TRACKING_AVAILABLE:
             self.status.setText("Rastreamento indisponível. Instale as dependências do requirements.txt.")
 
@@ -300,6 +305,17 @@ class CameraPanel(QWidget):
         self.head_pose_label.setText("Cabeça: calibrando...")
         self.timer.start(33); self.start.setText("Parar rastreamento")
         self.status.setText("Procurando rosto...")
+
+    def recalibrate_head_pose(self):
+        """Capture the current straight-ahead face pose as the neutral direction."""
+        if self.cap is None:
+            self.head_pose_label.setText("Cabeça: inicie o rastreamento primeiro")
+            return
+        self.neutral_head_yaw = None
+        self.head_yaw_calibration = []
+        self.head_pose_is_side = False
+        self.head_pose_label.setText("Cabeça: mantenha reta para calibrar... 0/15")
+        self.status.setText("Calibrando posição de frente. Olhe diretamente para a webcam.")
 
     @staticmethod
     def distance(a, b):
@@ -340,19 +356,19 @@ class CameraPanel(QWidget):
                 )
             else:
                 yaw_delta = nose_offset - self.neutral_head_yaw
-                dead_zone = 0.012
+                # Smaller dead zone and higher gain make subtle turns visible.
+                dead_zone = 0.006
                 if abs(yaw_delta) <= dead_zone:
                     yaw_delta = 0.0
                 else:
                     yaw_delta -= math.copysign(dead_zone, yaw_delta)
-                head_yaw = max(-1.0, min(1.0, yaw_delta * 5.5))
+                head_yaw = max(-1.0, min(1.0, yaw_delta * 9.5))
 
-                # Hysteresis prevents the label flickering when the face is
-                # near the boundary: enter side-view at 0.34, return to front
-                # only after the turn falls below 0.21.
-                if not self.head_pose_is_side and abs(head_yaw) >= 0.34:
+                # Detect a small side turn, with hysteresis so the label does
+                # not flicker when the face stays close to the transition.
+                if not self.head_pose_is_side and abs(head_yaw) >= 0.18:
                     self.head_pose_is_side = True
-                elif self.head_pose_is_side and abs(head_yaw) <= 0.21:
+                elif self.head_pose_is_side and abs(head_yaw) <= 0.11:
                     self.head_pose_is_side = False
                 self.head_pose_label.setText(
                     "Cabeça: De lado" if self.head_pose_is_side else "Cabeça: De frente"
@@ -683,6 +699,11 @@ class MainWindow(QMainWindow):
             "Elástico inverso horizontal (X comprime / Y aumenta)",
             "Elástico inverso vertical (Y comprime / X aumenta)"])
         self.stretch_amount = self.spin(0, 200, 30, 0, 1)
+        self.head_perspective_amount = self.spin(0, 300, 160, 0, 5)
+        self.head_perspective_amount.setToolTip(
+            "Controla quanto a camada Cabeça estreita e inclina ao virar. "
+            "0 desativa a deformação; 100 é o padrão e valores maiores exageram o efeito."
+        )
         self.squash_lock_position = QCheckBox("Esmagar sem mover a camada")
         self.squash_lock_position.setToolTip(
             "Quando a deformação comprime um eixo, ignora posição, rotação e escala facial desta camada. "
@@ -697,7 +718,8 @@ class MainWindow(QMainWindow):
         for w in (self.sensitivity, self.move_x, self.move_y, self.open_amount, self.close_amount,
                   self.min_x, self.max_x, self.min_y, self.max_y, self.signal_min, self.signal_max,
                   self.output_min, self.output_max, self.stretch_amount,
-                  self.tracking_stability, self.motion_smoothing, self.return_smoothing):
+                  self.head_perspective_amount, self.tracking_stability,
+                  self.motion_smoothing, self.return_smoothing):
             w.valueChanged.connect(self.update_motion_settings)
         self.track_signal.currentTextChanged.connect(self.on_track_signal_changed)
         self.track_axis.currentTextChanged.connect(self.update_motion_settings)
@@ -721,6 +743,7 @@ class MainWindow(QMainWindow):
         mf.addRow(stretch_help)
         mf.addRow("Deformação", self.stretch_mode)
         mf.addRow("Intensidade do esticamento / esmagamento", self.stretch_amount)
+        mf.addRow("Força da perspectiva da cabeça (%)", self.head_perspective_amount)
         mf.addRow(self.squash_lock_position)
         mf.addRow("Estabilidade anti-tremedeira (%)", self.tracking_stability)
         mf.addRow("Suavidade ao mover (segundos)", self.motion_smoothing)
@@ -1166,7 +1189,8 @@ class MainWindow(QMainWindow):
         self.copy_edge_enabled.setEnabled(not l.is_gif)
         self.copy_edge_intensity.setEnabled(not l.is_gif and l.copy_edge_variation)
         self.copy_edge_randomize.setEnabled(not l.is_gif)
-        for w, v in [(self.physics_intensity,l.physics_intensity),(self.physics_stiffness,l.physics_stiffness),
+        for w, v in [(self.head_perspective_amount,l.head_perspective_amount),
+            (self.physics_intensity,l.physics_intensity),(self.physics_stiffness,l.physics_stiffness),
             (self.physics_damping,l.physics_damping),(self.physics_max_angle,l.physics_max_angle),
             (self.physics_max_offset,l.physics_max_offset),
             (self.x,l.base_pos.x()),(self.y,l.base_pos.y()),(self.scale,l.base_scale),(self.rotation,l.base_rotation),
@@ -1288,6 +1312,7 @@ class MainWindow(QMainWindow):
             self.output_max: ("output_max", self.output_max.value()),
             self.stretch_mode: ("stretch_mode", self.stretch_mode.currentText()),
             self.stretch_amount: ("stretch_amount", self.stretch_amount.value()),
+            self.head_perspective_amount: ("head_perspective_amount", self.head_perspective_amount.value()),
             self.squash_lock_position: ("squash_lock_position", self.squash_lock_position.isChecked()),
             self.tracking_stability: ("tracking_stability", self.tracking_stability.value()),
             self.motion_smoothing: ("motion_smoothing", self.motion_smoothing.value()),
@@ -2173,10 +2198,13 @@ class MainWindow(QMainWindow):
                     # avatar's perspective follows the same left/right direction.
                     turn = -self.clamp((output-output_center) / output_radius, -1.0, 1.0)
                     turn_strength = abs(turn)
-                    l.target_track_scale_x = 1.0 - turn_strength * 0.36
-                    l.target_track_scale_y = 1.0 + turn_strength * 0.055
-                    l.target_track_shear_x = turn * 0.055
-                    l.target_track_shear_y = turn * 0.18
+                    # User-adjustable movement amount. Clamp the horizontal
+                    # scale to keep the layer visible even at maximum strength.
+                    perspective = self.clamp(l.head_perspective_amount / 100.0, 0.0, 3.0)
+                    l.target_track_scale_x = max(0.18, 1.0 - turn_strength * 0.36 * perspective)
+                    l.target_track_scale_y = 1.0 + turn_strength * 0.055 * perspective
+                    l.target_track_shear_x = turn * 0.055 * perspective
+                    l.target_track_shear_y = turn * 0.18 * perspective
 
             # Stretch/squash is independent from the positional/scale output.
             # Eye signals above are already canonical closure values: 0 = open,
@@ -2260,8 +2288,9 @@ class MainWindow(QMainWindow):
                 "physics_intensity":l.physics_intensity,"physics_stiffness":l.physics_stiffness,
                 "physics_damping":l.physics_damping,"physics_max_angle":l.physics_max_angle,
                 "physics_max_offset":l.physics_max_offset,
-                "head_perspective_migrated":l.head_perspective_migrated})
-        return {"format":10,"background":self.background_mode.currentText(),"layers":data}
+                "head_perspective_migrated":l.head_perspective_migrated,
+                "head_perspective_amount":l.head_perspective_amount})
+        return {"format":11,"background":self.background_mode.currentText(),"layers":data}
 
     def save_project(self):
         if not self.project_path: return self.save_project_as()
