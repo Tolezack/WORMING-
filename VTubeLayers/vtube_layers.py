@@ -267,6 +267,9 @@ class AvatarView(QGraphicsView):
     def __init__(self, scene, main):
         super().__init__(scene)
         self.main = main
+        self._cycle_click_pos = None
+        self._cycle_layer_uids = []
+        self._cycle_index = -1
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         self.setDragMode(QGraphicsView.RubberBandDrag)
         self.setBackgroundBrush(QColor("#20232b"))
@@ -275,6 +278,71 @@ class AvatarView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
         self.setMinimumSize(520, 420)
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setToolTip(
+            "Clique diretamente numa parte visível do avatar para selecionar sua camada. "
+            "Alt + clique alterna entre camadas sobrepostas."
+        )
+
+    def layers_at(self, scene_pos):
+        """Return visible avatar layers under a point, topmost first."""
+        found = []
+        for hit in self.scene().items(
+            scene_pos, Qt.IntersectsItemShape, Qt.DescendingOrder
+        ):
+            # Let the rig/pivot handles receive their own drag events.
+            if isinstance(hit, (BoneHandle, PivotHandle)):
+                continue
+            current = hit
+            layer_match = None
+            while current is not None:
+                for layer in self.main.layers:
+                    if current is layer.item:
+                        layer_match = layer
+                        break
+                if layer_match is not None:
+                    break
+                current = current.parentItem()
+            if layer_match is not None and layer_match.visible and layer_match not in found:
+                found.append(layer_match)
+        return found
+
+    def mousePressEvent(self, event):
+        picked_layer = None
+        if event.button() == Qt.LeftButton and not (
+            event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier)
+        ):
+            scene_pos = self.mapToScene(event.pos())
+            hits = self.layers_at(scene_pos)
+            if hits:
+                if event.modifiers() & Qt.AltModifier:
+                    # Alt-click cycles through overlapping layers at the same pixel.
+                    uids = [layer.uid for layer in hits]
+                    pos = (event.pos().x(), event.pos().y())
+                    same_spot = (
+                        self._cycle_click_pos is not None
+                        and abs(pos[0] - self._cycle_click_pos[0]) <= 6
+                        and abs(pos[1] - self._cycle_click_pos[1]) <= 6
+                        and uids == self._cycle_layer_uids
+                    )
+                    self._cycle_index = (
+                        (self._cycle_index + 1) % len(hits) if same_spot else 0
+                    )
+                    self._cycle_click_pos = pos
+                    self._cycle_layer_uids = uids
+                    picked_layer = hits[self._cycle_index]
+                else:
+                    self._cycle_click_pos = None
+                    self._cycle_layer_uids = []
+                    self._cycle_index = -1
+                    picked_layer = hits[0]
+        else:
+            self._cycle_click_pos = None
+            self._cycle_layer_uids = []
+            self._cycle_index = -1
+
+        super().mousePressEvent(event)
+        if picked_layer is not None:
+            self.main.select_layer_from_canvas(picked_layer)
 
     def wheelEvent(self, event):
         factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
@@ -1353,6 +1421,18 @@ class MainWindow(QMainWindow):
 
     def set_controls(self, widget, value):
         widget.blockSignals(True); widget.setValue(value); widget.blockSignals(False)
+
+    def select_layer_from_canvas(self, layer):
+        """Select a layer in the editor list after it was clicked on the avatar."""
+        if layer not in self.layers:
+            return
+        row = self.layers.index(layer)
+        item = self.layer_list.item(row)
+        if item is None:
+            return
+        self.layer_list.setCurrentItem(item, QItemSelectionModel.ClearAndSelect)
+        self.layer_list.scrollToItem(item)
+        self.statusBar().showMessage(f"Camada selecionada pelo avatar: {layer.name}", 1800)
 
     def select_layer(self, row):
         if not (0 <= row < len(self.layers)): return
@@ -2549,7 +2629,9 @@ class MainWindow(QMainWindow):
                     output_center = (l.output_min + l.output_max) * 0.5
                     output_radius = max(1.0, abs(l.output_max-output_center),
                                         abs(output_center-l.output_min))
-                    turn = -self.clamp((output-output_center) / output_radius, -1.0, 1.0)
+                    # The camera frame is mirrored; keep the avatar turn on the
+                    # same side as the head movement signal.
+                    turn = self.clamp((output-output_center) / output_radius, -1.0, 1.0)
                     turn_strength = abs(turn)
                     perspective = self.clamp(l.head_perspective_amount / 100.0, 0.0, 3.0)
                     l.target_track_scale_x = max(0.18, 1.0 - turn_strength * 0.36 * perspective)
@@ -2568,7 +2650,8 @@ class MainWindow(QMainWindow):
                         bone_dx, bone_dy, bone_length = 1.0, 0.0, 1.0
                     ux, uy = bone_dx / bone_length, bone_dy / bone_length
                     side_sign = 1.0 if bone_dx >= 0.0 else -1.0
-                    turn = -raw_turn * side_sign
+                    # Match the mirrored webcam's left/right direction to the avatar.
+                    turn = raw_turn * side_sign
                     turn_strength = abs(turn)
                     perspective = self.clamp(l.head_perspective_amount / 100.0, 0.0, 3.0)
                     along = max(0.18, 1.0 - turn_strength * 0.36 * perspective)
