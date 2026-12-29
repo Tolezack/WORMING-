@@ -932,6 +932,9 @@ class MainWindow(QMainWindow):
         self.bone_info_label.setStyleSheet("color:#aeb8c7;font-size:11px")
         self.bone_edit_button = QPushButton("Criar / editar ossos")
         self.bone_edit_button.clicked.connect(self.toggle_bone_editing)
+        self.bone_remove_button = QPushButton("Remover osso")
+        self.bone_remove_button.setEnabled(False)
+        self.bone_remove_button.clicked.connect(self.remove_selected_bone)
         bone_help = QLabel(
             "O ponto amarelo é a articulação; o azul indica a direção da parte. "
             "Arraste os dois no canvas. O tipo da camada (cabeça, olho, boca etc.) "
@@ -941,6 +944,7 @@ class MainWindow(QMainWindow):
         bone_help.setStyleSheet("color:#aeb8c7;font-size:11px")
         bf.addRow(self.bone_info_label)
         bf.addRow(self.bone_edit_button)
+        bf.addRow(self.bone_remove_button)
         bf.addRow(bone_help)
         layout.addWidget(bones)
 
@@ -1520,6 +1524,7 @@ class MainWindow(QMainWindow):
             self.bone_edit_button.setText(
                 "Finalizar edição dos ossos" if self.bone_edit_mode else "Criar / editar ossos"
             )
+            self.bone_remove_button.setEnabled(self.selected() is not None and self.selected().bone_enabled)
 
     def sync_transform_controls(self, item):
         layer = self.selected()
@@ -1711,6 +1716,46 @@ class MainWindow(QMainWindow):
             f"Osso criado para {layer.role}. Arraste a articulação amarela e a ponta azul.", 5000
         )
         self.select_layer(self.layer_list.row(self.layer_list.currentItem()))
+
+    def remove_selected_bone(self):
+        """Remove the selected layer's rig while preserving its current pivot."""
+        layer = self.selected()
+        if layer is None or not layer.bone_enabled:
+            return
+
+        # Preserve the current pivot as a normal layer pivot so the artwork
+        # does not jump when its bone rig is removed.
+        layer.bone_enabled = False
+        layer.set_bone_visible(False)
+        self.bone_edit_mode = False
+        for current in self.layers:
+            current.set_bone_visible(False)
+
+        # Replace bone-only output modes with a useful non-bone equivalent.
+        fallback_axes = {
+            "Cabeça": "Perspectiva lateral",
+            "Olho esquerdo": "Posição X",
+            "Olho direito": "Posição X",
+            "Ambos os olhos": "Posição X + Y",
+            "Boca": "Posição Y",
+            "Sobrancelha esquerda": "Posição Y",
+            "Sobrancelha direita": "Posição Y",
+            "Ambas as sobrancelhas": "Posição Y",
+        }
+        if layer.track_axis in ("Perspectiva pelo osso", "Movimento pelo osso"):
+            layer.track_axis = fallback_axes.get(layer.role, "Posição X + Y")
+
+        self.track_axis.blockSignals(True)
+        self.track_axis.setCurrentText(layer.track_axis)
+        self.track_axis.blockSignals(False)
+        self.bone_edit_button.setText("Criar / editar ossos")
+        self.bone_remove_button.setEnabled(False)
+        self.bone_info_label.setText(
+            f"Osso removido de {layer.name}. O pivô atual foi mantido."
+        )
+        self.statusBar().showMessage(
+            f"Osso removido: {layer.name}. Pivô preservado.", 3000
+        )
 
     def on_bone_handle_moved(self, layer, endpoint, position):
         if endpoint == "root":
