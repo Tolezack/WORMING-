@@ -1447,7 +1447,7 @@ class MainWindow(QMainWindow):
         if layer is None:
             QMessageBox.information(self, "Rig / ossos", "Selecione uma camada primeiro.")
             return
-        if self.bone_edit_mode:
+        if self.bone_edit_mode and layer.bone_enabled:
             self.bone_edit_mode = False
             for current in self.layers:
                 current.set_bone_visible(False)
