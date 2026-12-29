@@ -149,3 +149,5 @@ O osso aparece sobre a imagem da camada: o ponto **amarelo** é a articulação 
 ## Selecionar partes clicando no avatar
 
 No canvas, clique diretamente na parte visível do personagem para selecionar a camada correspondente na lista e carregar suas configurações. Isso ajuda a encontrar camadas com nomes genéricos, como meshes de cabelo, olhos e acessórios. Quando várias camadas ocuparem o mesmo ponto, use **Alt + clique** repetidamente para alternar entre as camadas sobrepostas, da que está mais à frente para as que estão atrás. Áreas transparentes não bloqueiam o clique; clique em um pixel visível da parte que deseja selecionar.
+
+Com seleção pelo canvas, **Ctrl + clique** adiciona ou remove a camada clicada da seleção múltipla. O painel mantém como ativa a última camada adicionada; ao remover a camada ativa, o foco passa para outra camada que continue selecionada. Sem Ctrl, o clique substitui a seleção. **Alt + clique** continua alternando entre camadas sobrepostas.
