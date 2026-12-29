@@ -279,8 +279,8 @@ class AvatarView(QGraphicsView):
         self.setMinimumSize(520, 420)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setToolTip(
-            "Clique diretamente numa parte visível do avatar para selecionar sua camada. "
-            "Alt + clique alterna entre camadas sobrepostas."
+            "Clique numa parte visível para selecionar a camada; Ctrl + clique adiciona/remove "
+            "camadas da seleção. Alt + clique alterna entre camadas sobrepostas."
         )
 
     def layers_at(self, scene_pos):
@@ -1437,9 +1437,15 @@ class MainWindow(QMainWindow):
             selection_model.select(
                 index, QItemSelectionModel.Toggle | QItemSelectionModel.Rows
             )
-            # Keep the clicked layer as the active editor target without
-            # clearing the other selected rows.
-            selection_model.setCurrentIndex(index, QItemSelectionModel.NoUpdate)
+            # Keep the clicked layer active when adding it. If Ctrl-click
+            # removed the active layer, move the editor focus to a row that
+            # remains selected without clearing the other selected rows.
+            if item.isSelected():
+                active_index = index
+            else:
+                remaining = self.layer_list.selectedIndexes()
+                active_index = remaining[-1] if remaining else index
+            selection_model.setCurrentIndex(active_index, QItemSelectionModel.NoUpdate)
             action = "adicionada à seleção" if item.isSelected() else "removida da seleção"
         else:
             self.layer_list.setCurrentItem(item, QItemSelectionModel.ClearAndSelect)
