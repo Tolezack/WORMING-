@@ -133,3 +133,14 @@ No topo do painel de camadas existem duas opções:
 A cópia pode ser ajustada no grupo **Cópia com variação de contorno**. Ative/desative a variação, ajuste **Intensidade da borda (px)** e use **Sortear outra variação** para gerar outro desenho de contorno. O efeito é determinístico por camada e é salvo no projeto `.vtl`, então a mesma cópia reaparece igual quando o projeto é aberto novamente. A camada original não é alterada.
 
 A variação funciona em PNG estático. GIF pode ser duplicado normalmente, mas não recebe essa alteração estática de contorno. Para visualizar a diferença, deixe a cópia acima da original e experimente intensidades entre `0.6` e `1.5 px`.
+
+
+## Pose da cabeça: frente e de lado
+
+Ao iniciar a webcam, mantenha o rosto olhando diretamente para a câmera durante a calibração de 45 amostras. A referência usa a mediana dessas amostras para reduzir ruído. Pequenas mudanças do nariz e dos olhos ficam dentro de uma zona neutra; o indicador só muda para **De lado** quando a virada ultrapassa um limite maior, e só volta para **De frente** depois de retornar a uma faixa menor. Use **Recalibrar olhando de frente** quando a posição neutra tiver sido capturada torta.
+
+## Rig de ossos editáveis por camada
+
+Selecione uma camada e use **Rig / ossos da camada → Criar / editar ossos**. Se o tipo da parte ainda for **Nenhum**, o programa tenta identificá-lo pelo nome do arquivo (cabeça, olho esquerdo/direito, boca, sobrancelha, cabelo ou corpo); se não reconhecer, pergunta qual é a função da camada.
+
+O osso aparece sobre a imagem da camada: o ponto **amarelo** é a articulação e o ponto **azul** indica a direção. Arraste os dois no canvas. A articulação amarela também define o pivô da camada. Para cabeça, a ponta azul orienta o eixo da perspectiva; para olhos, boca e sobrancelhas, ela define a direção em que a camada pode se mover. Os controles ficam no painel **Movimento / limites**, nos eixos **Perspectiva pelo osso** e **Movimento pelo osso**. Os pontos, o tipo da parte e a configuração são salvos no projeto `.vtl`. Clique em **Finalizar edição dos ossos** para ocultar os controles sem apagar o rig.
