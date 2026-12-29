@@ -3,7 +3,7 @@
 import sys, json, math, time, uuid, unicodedata
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QPointF, QItemSelectionModel
+from PySide6.QtCore import Qt, QTimer, QPointF, QItemSelectionModel, QThread, Signal
 from PySide6.QtGui import QAction, QPixmap, QPainter, QMovie, QColor, QPen, QBrush, QImage, QTransform
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QGraphicsView, QGraphicsScene,
@@ -303,19 +303,202 @@ class AvatarView(QGraphicsView):
         super().keyPressEvent(event)
 
 
+class FaceTrackingWorker(QThread):
+    """Runs webcam capture and MediaPipe away from the Qt interface thread."""
+    frame_ready = Signal(object, object, str, str)
+    failed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.recalibrate_requested = False
+        self.calibration_frames = 45
+
+    @staticmethod
+    def distance(a, b):
+        return math.hypot(a.x-b.x, a.y-b.y)
+
+    @staticmethod
+    def clamp(value, low, high):
+        return max(low, min(high, value))
+
+    def run(self):
+        cap = None
+        mesh = None
+        try:
+            cap = cv2.VideoCapture(0)
+            if not cap.isOpened():
+                self.failed.emit("Não foi possível abrir a webcam.")
+                return
+
+            # Avoid large camera frames and stale buffered frames.
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            mesh = mp.solutions.face_mesh.FaceMesh(
+                max_num_faces=1, refine_landmarks=True,
+                min_detection_confidence=0.5, min_tracking_confidence=0.5
+            )
+
+            neutral_head_yaw = None
+            yaw_samples = []
+            head_is_side = False
+
+            while not self.isInterruptionRequested():
+                ok, frame = cap.read()
+                if not ok:
+                    time.sleep(0.01)
+                    continue
+
+                frame = cv2.flip(frame, 1)
+                height, width = frame.shape[:2]
+                if width > 640:
+                    scale = 640.0 / width
+                    frame = cv2.resize(
+                        frame, (640, max(1, int(height * scale))),
+                        interpolation=cv2.INTER_AREA
+                    )
+
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                result = mesh.process(rgb)
+                tracking = None
+                status_text = "Procurando rosto..."
+                pose_text = "Cabeça: aguardando rosto..."
+
+                if result.multi_face_landmarks:
+                    lm = result.multi_face_landmarks[0].landmark
+                    cx = (lm[33].x + lm[263].x) / 2.0
+                    cy = (lm[33].y + lm[263].y) / 2.0
+                    roll = math.degrees(math.atan2(
+                        lm[263].y-lm[33].y, lm[263].x-lm[33].x
+                    ))
+
+                    eye_dx = lm[263].x - lm[33].x
+                    eye_dy = lm[263].y - lm[33].y
+                    eye_span = math.hypot(eye_dx, eye_dy) + 1e-6
+                    eye_mid_x = (lm[33].x + lm[263].x) * 0.5
+                    eye_mid_y = (lm[33].y + lm[263].y) * 0.5
+                    nose_offset = (
+                        (lm[1].x - eye_mid_x) * (eye_dx / eye_span)
+                        + (lm[1].y - eye_mid_y) * (eye_dy / eye_span)
+                    ) / eye_span
+
+                    if self.recalibrate_requested:
+                        neutral_head_yaw = None
+                        yaw_samples = []
+                        head_is_side = False
+                        self.recalibrate_requested = False
+
+                    if neutral_head_yaw is None:
+                        yaw_samples.append(nose_offset)
+                        if len(yaw_samples) >= self.calibration_frames:
+                            ordered = sorted(yaw_samples)
+                            neutral_head_yaw = ordered[len(ordered) // 2]
+                        head_yaw = 0.0
+                        pose_text = (
+                            "Cabeça: calibrando de frente... "
+                            f"{min(self.calibration_frames, len(yaw_samples))}/"
+                            f"{self.calibration_frames}"
+                        )
+                    else:
+                        yaw_delta = nose_offset - neutral_head_yaw
+                        dead_zone = 0.020
+                        yaw_magnitude = max(0.0, abs(yaw_delta) - dead_zone)
+                        yaw_response = self.clamp(yaw_magnitude / 0.13, 0.0, 1.0)
+                        head_yaw = (
+                            math.copysign(yaw_response, yaw_delta)
+                            if yaw_response > 0.0 else 0.0
+                        )
+
+                        if not head_is_side and abs(yaw_delta) >= 0.060:
+                            head_is_side = True
+                        elif head_is_side and abs(yaw_delta) <= 0.038:
+                            head_is_side = False
+                        pose_text = (
+                            "Cabeça: De lado" if head_is_side else "Cabeça: De frente"
+                        )
+
+                    left_ear = (
+                        self.distance(lm[160], lm[144]) + self.distance(lm[158], lm[153])
+                    ) / (2*self.distance(lm[33], lm[133]) + 1e-6)
+                    right_ear = (
+                        self.distance(lm[385], lm[380]) + self.distance(lm[387], lm[373])
+                    ) / (2*self.distance(lm[362], lm[263]) + 1e-6)
+                    eye_open = self.clamp(((left_ear + right_ear) / 2.0 - 0.10) / 0.19, 0.0, 1.0)
+                    mouth_ratio = self.distance(lm[13], lm[14]) / (
+                        self.distance(lm[78], lm[308]) + 1e-6
+                    )
+                    mouth_open = self.clamp((mouth_ratio - 0.015) / 0.22, 0.0, 1.0)
+                    brow_left = self.distance(lm[105], lm[159])
+                    brow_right = self.distance(lm[334], lm[386])
+                    brow_raise = self.clamp(
+                        ((brow_left + brow_right) / 2.0 - 0.025) / 0.075, 0.0, 1.0
+                    )
+
+                    def iris_xy(indices, horizontal_corners, vertical_points):
+                        ix = sum(lm[i].x for i in indices) / len(indices)
+                        iy = sum(lm[i].y for i in indices) / len(indices)
+                        xa = lm[horizontal_corners[0]].x
+                        xb = lm[horizontal_corners[1]].x
+                        yt = lm[vertical_points[0]].y
+                        yb = lm[vertical_points[1]].y
+                        gx = self.clamp(
+                            ((ix-min(xa, xb)) / (abs(xb-xa)+1e-6) - 0.5) * 2.0,
+                            -1.0, 1.0
+                        )
+                        gy = self.clamp(
+                            ((iy-min(yt, yb)) / (abs(yb-yt)+1e-6) - 0.5) * 2.0,
+                            -1.0, 1.0
+                        )
+                        return gx, gy
+
+                    gaze_left, gaze_left_y = (
+                        iris_xy([468,469,470,471,472], (33,133), (159,145))
+                        if len(lm) > 472 else (0.0, 0.0)
+                    )
+                    gaze_right, gaze_right_y = (
+                        iris_xy([473,474,475,476,477], (362,263), (386,374))
+                        if len(lm) > 477 else (0.0, 0.0)
+                    )
+                    left_open = self.clamp((left_ear - 0.10) / 0.19, 0.0, 1.0)
+                    right_open = self.clamp((right_ear - 0.10) / 0.19, 0.0, 1.0)
+
+                    tracking = (
+                        cx, cy, roll, eye_open, mouth_open, brow_raise,
+                        gaze_left, gaze_right, left_open, right_open,
+                        gaze_left_y, gaze_right_y, head_yaw
+                    )
+                    status_text = (
+                        f"Rosto detectado | olhos {eye_open:.0%} | "
+                        f"boca {mouth_open:.0%} | sobrancelhas {brow_raise:.0%}"
+                    )
+
+                preview_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                h, w, channels = preview_rgb.shape
+                preview = QImage(
+                    preview_rgb.data, w, h, channels*w, QImage.Format_RGB888
+                ).copy()
+                self.frame_ready.emit(preview, tracking, status_text, pose_text)
+                # Cap the worker at ~30 FPS so MediaPipe cannot flood the GUI queue.
+                time.sleep(0.025)
+
+        except Exception as exc:
+            self.failed.emit(f"Erro no rastreamento: {exc}")
+        finally:
+            if mesh is not None:
+                try:
+                    mesh.close()
+                except Exception:
+                    pass
+            if cap is not None:
+                cap.release()
+
+
 class CameraPanel(QWidget):
     def __init__(self, main):
         super().__init__()
         self.main = main
-        self.cap = None
-        self.mesh = None
-        # Calibrate head-turn tracking to the face's initial, neutral direction.
-        self.neutral_head_yaw = None
-        self.head_yaw_calibration = []
-        self.head_pose_is_side = False
-        self.head_pose_calibration_frames = 45
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.update_frame)
+        self.worker = None
+        self.worker_failed = False
         layout = QVBoxLayout(self)
         self.status = QLabel("Rastreamento desligado")
         self.status.setWordWrap(True)
@@ -335,146 +518,79 @@ class CameraPanel(QWidget):
         if not TRACKING_AVAILABLE:
             self.status.setText("Rastreamento indisponível. Instale as dependências do requirements.txt.")
 
+    def is_running(self):
+        return self.worker is not None and self.worker.isRunning()
+
     def toggle(self):
-        if self.cap is not None:
-            self.timer.stop(); self.cap.release(); self.cap = None; self.mesh = None
-            self.start.setText("Iniciar rastreamento"); self.status.setText("Rastreamento desligado")
-            self.neutral_head_yaw = None
-            self.head_yaw_calibration = []
-            self.head_pose_is_side = False
+        if self.is_running():
+            worker = self.worker
+            worker.requestInterruption()
+            self.status.setText("Encerrando rastreamento...")
+            if not worker.wait(2500):
+                self.status.setText("Aguardando a webcam encerrar...")
+                return
+            self.worker = None
+            self.start.setText("Iniciar rastreamento")
+            self.status.setText("Rastreamento desligado")
             self.head_pose_label.setText("Cabeça: —")
             self.main.reset_tracking_pose()
             return
+
         if not TRACKING_AVAILABLE:
-            QMessageBox.warning(self, "Dependências ausentes", "Execute ./run.sh para instalar OpenCV e MediaPipe.")
+            QMessageBox.warning(
+                self, "Dependências ausentes",
+                "Execute ./run.sh para instalar OpenCV e MediaPipe."
+            )
             return
-        self.cap = cv2.VideoCapture(0)
-        if not self.cap.isOpened():
-            self.cap.release(); self.cap = None
-            QMessageBox.warning(self, "Webcam", "Não foi possível abrir a webcam."); return
-        try:
-            # MediaPipe 0.10.21 legacy API.
-            self.mesh = mp.solutions.face_mesh.FaceMesh(max_num_faces=1, refine_landmarks=True,
-                min_detection_confidence=0.5, min_tracking_confidence=0.5)
-        except Exception as exc:
-            self.cap.release(); self.cap = None
-            QMessageBox.warning(self, "MediaPipe", str(exc)); return
-        self.neutral_head_yaw = None
-        self.head_yaw_calibration = []
-        self.head_pose_is_side = False
-        self.head_pose_label.setText("Cabeça: calibrando de frente... 0/45")
-        self.timer.start(33); self.start.setText("Parar rastreamento")
-        self.status.setText("Procurando rosto...")
+
+        self.worker_failed = False
+        worker = FaceTrackingWorker(self)
+        worker.frame_ready.connect(self.on_frame_ready)
+        worker.failed.connect(self.on_worker_failed)
+        worker.finished.connect(self.on_worker_finished)
+        self.worker = worker
+        self.head_pose_label.setText("Cabeça: calibrando...")
+        self.status.setText("Iniciando webcam...")
+        self.start.setText("Parar rastreamento")
+        worker.start()
+
+    def on_frame_ready(self, preview, tracking, status_text, pose_text):
+        self.status.setText(status_text)
+        self.head_pose_label.setText(pose_text)
+        self.preview.setPixmap(QPixmap.fromImage(preview).scaled(
+            self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+        ))
+        if tracking is not None:
+            self.main.apply_tracking(*tracking)
+
+    def on_worker_failed(self, message):
+        self.worker_failed = True
+        self.status.setText(message)
+        self.head_pose_label.setText("Cabeça: erro no rastreamento")
+
+    def on_worker_finished(self):
+        worker = self.sender()
+        if self.worker is worker:
+            self.worker = None
+        self.start.setText("Iniciar rastreamento")
+        if not self.worker_failed:
+            self.status.setText("Rastreamento desligado")
+            self.head_pose_label.setText("Cabeça: —")
+        self.main.reset_tracking_pose()
 
     def recalibrate_head_pose(self):
-        """Capture the current straight-ahead face pose as the neutral direction."""
-        if self.cap is None:
+        if not self.is_running():
             self.head_pose_label.setText("Cabeça: inicie o rastreamento primeiro")
             return
-        self.neutral_head_yaw = None
-        self.head_yaw_calibration = []
-        self.head_pose_is_side = False
+        self.worker.recalibrate_requested = True
         self.head_pose_label.setText("Cabeça: mantenha reta para calibrar... 0/45")
         self.status.setText("Calibrando posição de frente. Olhe diretamente para a webcam.")
 
-    @staticmethod
-    def distance(a, b):
-        return math.hypot(a.x-b.x, a.y-b.y)
-
-    def update_frame(self):
-        if self.cap is None: return
-        ok, frame = self.cap.read()
-        if not ok: return
-        frame = cv2.flip(frame, 1)
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        result = self.mesh.process(rgb)
-        if result.multi_face_landmarks:
-            lm = result.multi_face_landmarks[0].landmark
-            cx = (lm[33].x + lm[263].x) / 2
-            cy = (lm[33].y + lm[263].y) / 2
-            roll = math.degrees(math.atan2(lm[263].y-lm[33].y, lm[263].x-lm[33].x))
-            # Estimate actual left/right head yaw from the nose moving relative to
-            # the eye line. Translation of the whole face cancels out, and the dot
-            # product keeps the estimate stable when the head is tilted (roll).
-            eye_dx = lm[263].x - lm[33].x
-            eye_dy = lm[263].y - lm[33].y
-            eye_span = math.hypot(eye_dx, eye_dy) + 1e-6
-            eye_mid_x = (lm[33].x + lm[263].x) * 0.5
-            eye_mid_y = (lm[33].y + lm[263].y) * 0.5
-            nose_offset = (
-                (lm[1].x - eye_mid_x) * (eye_dx / eye_span)
-                + (lm[1].y - eye_mid_y) * (eye_dy / eye_span)
-            ) / eye_span
-            if self.neutral_head_yaw is None:
-                self.head_yaw_calibration.append(nose_offset)
-                if len(self.head_yaw_calibration) >= self.head_pose_calibration_frames:
-                    ordered_samples = sorted(self.head_yaw_calibration)
-                    self.neutral_head_yaw = ordered_samples[len(ordered_samples) // 2]
-                head_yaw = 0.0
-                self.head_pose_is_side = False
-                self.head_pose_label.setText(
-                    "Cabeça: calibrando de frente... "
-                    f"{min(self.head_pose_calibration_frames, len(self.head_yaw_calibration))}/"
-                    f"{self.head_pose_calibration_frames}"
-                )
-            else:
-                yaw_delta = nose_offset - self.neutral_head_yaw
-                # A wider neutral band rejects tiny changes from camera noise,
-                # eye motion and small natural head shifts while facing forward.
-                dead_zone = 0.020
-                yaw_magnitude = max(0.0, abs(yaw_delta) - dead_zone)
-                # Ease into the turn instead of mapping every tiny change to a
-                # visible deformation. Full response is reached after a clear turn.
-                yaw_response = self.clamp(yaw_magnitude / 0.13, 0.0, 1.0)
-                head_yaw = math.copysign(yaw_response, yaw_delta) if yaw_response > 0.0 else 0.0
-
-                # The label requires a deliberate turn and uses hysteresis:
-                # it enters "side" at 0.060 and returns to "front" below 0.038.
-                if not self.head_pose_is_side and abs(yaw_delta) >= 0.060:
-                    self.head_pose_is_side = True
-                elif self.head_pose_is_side and abs(yaw_delta) <= 0.038:
-                    self.head_pose_is_side = False
-                self.head_pose_label.setText(
-                    "Cabeça: De lado" if self.head_pose_is_side else "Cabeça: De frente"
-                )
-            # Eye aspect ratio (both eyes) and mouth opening ratio, normalized.
-            left_ear = (self.distance(lm[160], lm[144]) + self.distance(lm[158], lm[153])) / (2*self.distance(lm[33], lm[133]) + 1e-6)
-            right_ear = (self.distance(lm[385], lm[380]) + self.distance(lm[387], lm[373])) / (2*self.distance(lm[362], lm[263]) + 1e-6)
-            eye_open = max(0.0, min(1.0, ((left_ear + right_ear)/2 - 0.10) / 0.19))
-            mouth_ratio = self.distance(lm[13], lm[14]) / (self.distance(lm[78], lm[308]) + 1e-6)
-            mouth_open = max(0.0, min(1.0, (mouth_ratio - 0.015) / 0.22))
-            # Brow-to-eye distance approximates eyebrow raise.
-            brow_left = self.distance(lm[105], lm[159])
-            brow_right = self.distance(lm[334], lm[386])
-            brow_raise = max(0.0, min(1.0, ((brow_left+brow_right)/2 - 0.025) / 0.075))
-            # Iris centers provide independent horizontal gaze signals for each eye.
-            def iris_xy(indices, horizontal_corners, vertical_points):
-                ix = sum(lm[i].x for i in indices) / len(indices)
-                iy = sum(lm[i].y for i in indices) / len(indices)
-                xa, xb = lm[horizontal_corners[0]].x, lm[horizontal_corners[1]].x
-                yt, yb = lm[vertical_points[0]].y, lm[vertical_points[1]].y
-                gx = max(-1.0, min(1.0, ((ix-min(xa,xb))/(abs(xb-xa)+1e-6)-.5)*2))
-                gy = max(-1.0, min(1.0, ((iy-min(yt,yb))/(abs(yb-yt)+1e-6)-.5)*2))
-                return gx, gy
-            gaze_left, gaze_left_y = iris_xy([468,469,470,471,472], (33,133), (159,145)) if len(lm)>472 else (0.0,0.0)
-            gaze_right, gaze_right_y = iris_xy([473,474,475,476,477], (362,263), (386,374)) if len(lm)>477 else (0.0,0.0)
-            left_open = max(0.0, min(1.0, (left_ear - .10) / .19))
-            right_open = max(0.0, min(1.0, (right_ear - .10) / .19))
-            self.main.apply_tracking(cx, cy, roll, eye_open, mouth_open, brow_raise,
-                                     gaze_left, gaze_right, left_open, right_open, gaze_left_y, gaze_right_y,
-                                     head_yaw)
-            self.status.setText(f"Rosto detectado | olhos {eye_open:.0%} | boca {mouth_open:.0%} | sobrancelhas {brow_raise:.0%}")
-        else:
-            self.status.setText("Procurando rosto...")
-            self.head_pose_is_side = False
-            self.head_pose_label.setText("Cabeça: aguardando rosto...")
-        h, w, ch = frame.shape
-        image = QImage(frame.data, w, h, ch*w, QImage.Format_RGB888).copy()
-        self.preview.setPixmap(QPixmap.fromImage(image).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-
     def closeEvent(self, event):
-        if self.cap is not None:
-            self.timer.stop(); self.cap.release()
+        if self.is_running():
+            worker = self.worker
+            worker.requestInterruption()
+            worker.wait(2500)
         super().closeEvent(event)
 
 
@@ -2633,7 +2749,7 @@ class MainWindow(QMainWindow):
         self.view.fitInView(rect,Qt.KeepAspectRatio)
 
     def closeEvent(self,event):
-        if self.camera_panel.cap is not None: self.camera_panel.toggle()
+        if self.camera_panel.is_running(): self.camera_panel.toggle()
         if self.voice_panel.stream is not None: self.voice_panel.toggle()
         self.animation_timer.stop()
         for l in self.layers:
