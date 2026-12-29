@@ -153,3 +153,8 @@ No canvas, clique diretamente na parte visível do personagem para selecionar a 
 Com seleção pelo canvas, **Ctrl + clique** adiciona ou remove a camada clicada da seleção múltipla. O painel mantém como ativa a última camada adicionada; ao remover a camada ativa, o foco passa para outra camada que continue selecionada. Sem Ctrl, o clique substitui a seleção. **Alt + clique** continua alternando entre camadas sobrepostas.
 
 Para apagar o rig de uma camada, selecione-a e clique em **Remover osso** no painel **Rig / ossos da camada**. O osso deixa de existir nessa camada, os marcadores são ocultados e o pivô atual é preservado para a imagem não mudar de posição. Se a camada usava um eixo exclusivo do osso, o editor troca para um eixo equivalente sem osso.
+
+
+## Trocar a imagem de uma camada
+
+Selecione uma camada na lista e use **Trocar imagem da camada** no painel de propriedades. É possível substituir o PNG ou GIF sem recriar a camada: posição, escala, rotação, pivô, rig e configurações de rastreamento são preservados. A lista passa a mostrar o nome do novo arquivo e GIFs continuam animados.
