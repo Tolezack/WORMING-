@@ -925,6 +925,18 @@ class MainWindow(QMainWindow):
         tf.addRow("Escala", self.scale); tf.addRow("Rotação", self.rotation); tf.addRow("Opacidade", self.opacity)
         layout.addWidget(transform)
 
+        sprite_box = QGroupBox("Imagem / sprite da camada")
+        sprite_layout = QVBoxLayout(sprite_box)
+        self.replace_sprite_button = QPushButton("Trocar imagem da camada")
+        self.replace_sprite_button.setEnabled(False)
+        self.replace_sprite_button.clicked.connect(self.replace_selected_layer_image)
+        self.sprite_info_label = QLabel("Selecione uma camada para trocar sua imagem.")
+        self.sprite_info_label.setWordWrap(True)
+        self.sprite_info_label.setStyleSheet("color:#aeb8c7;font-size:11px")
+        sprite_layout.addWidget(self.replace_sprite_button)
+        sprite_layout.addWidget(self.sprite_info_label)
+        layout.addWidget(sprite_box)
+
         bones = QGroupBox("Rig / ossos da camada")
         bf = QFormLayout(bones)
         self.bone_info_label = QLabel("Selecione uma camada para criar seu osso.")
@@ -1226,6 +1238,62 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Importado: {layer.name}", 2500)
         return layer
 
+    def replace_selected_layer_image(self):
+        """Replace only the selected layer's source image, preserving its transforms and rig."""
+        layer = self.selected()
+        if layer is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Trocar imagem da camada", str(Path(layer.path).parent),
+            "Imagens (*.png *.gif)"
+        )
+        if not path:
+            return
+        path = str(Path(path).resolve())
+        pixmap = QPixmap(path)
+        if pixmap.isNull():
+            QMessageBox.warning(self, "Imagem inválida", f"Não foi possível abrir:\n{path}")
+            return
+
+        if layer.movie is not None:
+            layer.movie.stop()
+            layer.movie.deleteLater()
+            layer.movie = None
+        self.clear_boil_variant_items(layer)
+        layer.boil_frames = []
+        layer.boil_last_frame = -1
+
+        layer.path = path
+        layer.name = Path(path).name
+        layer.is_gif = path.lower().endswith(".gif")
+        if layer.copy_edge_variation and not layer.is_gif:
+            pixmap = self.create_edge_variant_pixmap(
+                pixmap, layer.copy_edge_intensity, layer.copy_edge_seed or 1
+            )
+        layer.original_pixmap = QPixmap(pixmap)
+        layer.item.setPixmap(pixmap)
+        layer.item.setOffset(-pixmap.width() / 2, -pixmap.height() / 2)
+
+        if layer.is_gif:
+            movie = QMovie(path)
+            movie.setCacheMode(QMovie.CacheAll)
+            layer.movie = movie
+            movie.frameChanged.connect(
+                lambda frame, l=layer, m=movie: l.item.setPixmap(m.currentPixmap())
+            )
+            movie.start()
+        else:
+            self.generate_boil_frames(layer)
+
+        row = self.layers.index(layer)
+        list_item = self.layer_list.item(row)
+        if list_item is not None:
+            list_item.setText(layer.name)
+        self.refresh_z_order()
+        self.statusBar().showMessage(
+            f"Imagem da camada atualizada: {layer.name}", 3500
+        )
+
     def duplicate_selected_layers(self, vary_edges=False):
         """Duplicate selected layer(s), optionally giving the copy a new contour drawing."""
         sources = list(self.selected_layers_for_edit())
@@ -1402,6 +1470,13 @@ class MainWindow(QMainWindow):
 
     def on_layer_selection_changed(self):
         self.refresh_selection_info()
+        active_layer = self.selected()
+        if hasattr(self, "replace_sprite_button"):
+            self.replace_sprite_button.setEnabled(active_layer is not None)
+            self.sprite_info_label.setText(
+                f"Imagem atual: {Path(active_layer.path).name}"
+                if active_layer is not None else "Selecione uma camada para trocar sua imagem."
+            )
         items = self.layer_list.selectedItems()
         roots = self.selected_transform_roots(self.selected_layers_for_edit())
         root_ids = {layer.uid for layer in roots}
