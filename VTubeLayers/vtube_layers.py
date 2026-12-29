@@ -309,7 +309,7 @@ class AvatarView(QGraphicsView):
     def mousePressEvent(self, event):
         picked_layer = None
         if event.button() == Qt.LeftButton and not (
-            event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier)
+            event.modifiers() & Qt.ShiftModifier
         ):
             scene_pos = self.mapToScene(event.pos())
             hits = self.layers_at(scene_pos)
@@ -342,7 +342,8 @@ class AvatarView(QGraphicsView):
 
         super().mousePressEvent(event)
         if picked_layer is not None:
-            self.main.select_layer_from_canvas(picked_layer)
+            additive = bool(event.modifiers() & Qt.ControlModifier)
+            self.main.select_layer_from_canvas(picked_layer, additive=additive)
 
     def wheelEvent(self, event):
         factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
@@ -1422,17 +1423,29 @@ class MainWindow(QMainWindow):
     def set_controls(self, widget, value):
         widget.blockSignals(True); widget.setValue(value); widget.blockSignals(False)
 
-    def select_layer_from_canvas(self, layer):
-        """Select a layer in the editor list after it was clicked on the avatar."""
+    def select_layer_from_canvas(self, layer, additive=False):
+        """Select a clicked canvas layer; Ctrl-click toggles it in a multi-selection."""
         if layer not in self.layers:
             return
         row = self.layers.index(layer)
         item = self.layer_list.item(row)
         if item is None:
             return
-        self.layer_list.setCurrentItem(item, QItemSelectionModel.ClearAndSelect)
+        selection_model = self.layer_list.selectionModel()
+        index = self.layer_list.model().index(row, 0)
+        if additive:
+            selection_model.select(
+                index, QItemSelectionModel.Toggle | QItemSelectionModel.Rows
+            )
+            # Keep the clicked layer as the active editor target without
+            # clearing the other selected rows.
+            selection_model.setCurrentIndex(index, QItemSelectionModel.NoUpdate)
+            action = "adicionada à seleção" if item.isSelected() else "removida da seleção"
+        else:
+            self.layer_list.setCurrentItem(item, QItemSelectionModel.ClearAndSelect)
+            action = "selecionada"
         self.layer_list.scrollToItem(item)
-        self.statusBar().showMessage(f"Camada selecionada pelo avatar: {layer.name}", 1800)
+        self.statusBar().showMessage(f"Camada {action}: {layer.name}", 1800)
 
     def select_layer(self, row):
         if not (0 <= row < len(self.layers)): return
