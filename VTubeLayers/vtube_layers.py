@@ -1374,9 +1374,13 @@ class MainWindow(QMainWindow):
         normalized = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower()
         if any(key in normalized for key in ("ambos os olhos", "both eyes", "eyes")):
             return "Ambos os olhos"
-        if any(key in normalized for key in ("olho esquerdo", "left eye", "eye_left", "eye_l")):
+        if any(key in normalized for key in (
+            "olho esquerdo", "left eye", "eye left", "left_eye", "eye_left", "eye_l"
+        )):
             return "Olho esquerdo"
-        if any(key in normalized for key in ("olho direito", "right eye", "eye_right", "eye_r")):
+        if any(key in normalized for key in (
+            "olho direito", "right eye", "eye right", "right_eye", "eye_right", "eye_r"
+        )):
             return "Olho direito"
         if any(key in normalized for key in ("sobrancelha esquerda", "left brow", "brow_left")):
             return "Sobrancelha esquerda"
