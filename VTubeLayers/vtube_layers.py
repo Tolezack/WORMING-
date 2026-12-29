@@ -235,6 +235,8 @@ class AvatarLayer:
         self.bone_line.setAcceptedMouseButtons(Qt.NoButton)
         self.bone_root_handle = BoneHandle(self, "root")
         self.bone_tip_handle = BoneHandle(self, "tip")
+        self.bone_root_handle.setPos(self.bone_root)
+        self.bone_tip_handle.setPos(self.bone_tip)
         self.update_bone_line()
         self.set_bone_visible(False)
 
@@ -311,6 +313,7 @@ class CameraPanel(QWidget):
         self.neutral_head_yaw = None
         self.head_yaw_calibration = []
         self.head_pose_is_side = False
+        self.head_pose_calibration_frames = 45
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_frame)
         layout = QVBoxLayout(self)
@@ -359,7 +362,7 @@ class CameraPanel(QWidget):
         self.neutral_head_yaw = None
         self.head_yaw_calibration = []
         self.head_pose_is_side = False
-        self.head_pose_label.setText("Cabeça: calibrando...")
+        self.head_pose_label.setText("Cabeça: calibrando de frente... 0/45")
         self.timer.start(33); self.start.setText("Parar rastreamento")
         self.status.setText("Procurando rosto...")
 
@@ -371,7 +374,7 @@ class CameraPanel(QWidget):
         self.neutral_head_yaw = None
         self.head_yaw_calibration = []
         self.head_pose_is_side = False
-        self.head_pose_label.setText("Cabeça: mantenha reta para calibrar... 0/15")
+        self.head_pose_label.setText("Cabeça: mantenha reta para calibrar... 0/45")
         self.status.setText("Calibrando posição de frente. Olhe diretamente para a webcam.")
 
     @staticmethod
@@ -404,28 +407,32 @@ class CameraPanel(QWidget):
             ) / eye_span
             if self.neutral_head_yaw is None:
                 self.head_yaw_calibration.append(nose_offset)
-                if len(self.head_yaw_calibration) >= 15:
-                    self.neutral_head_yaw = sum(self.head_yaw_calibration) / len(self.head_yaw_calibration)
+                if len(self.head_yaw_calibration) >= self.head_pose_calibration_frames:
+                    ordered_samples = sorted(self.head_yaw_calibration)
+                    self.neutral_head_yaw = ordered_samples[len(ordered_samples) // 2]
                 head_yaw = 0.0
                 self.head_pose_is_side = False
                 self.head_pose_label.setText(
-                    f"Cabeça: calibrando de frente... {min(15, len(self.head_yaw_calibration))}/15"
+                    "Cabeça: calibrando de frente... "
+                    f"{min(self.head_pose_calibration_frames, len(self.head_yaw_calibration))}/"
+                    f"{self.head_pose_calibration_frames}"
                 )
             else:
                 yaw_delta = nose_offset - self.neutral_head_yaw
-                # Smaller dead zone and higher gain make subtle turns visible.
-                dead_zone = 0.006
-                if abs(yaw_delta) <= dead_zone:
-                    yaw_delta = 0.0
-                else:
-                    yaw_delta -= math.copysign(dead_zone, yaw_delta)
-                head_yaw = max(-1.0, min(1.0, yaw_delta * 9.5))
+                # A wider neutral band rejects tiny changes from camera noise,
+                # eye motion and small natural head shifts while facing forward.
+                dead_zone = 0.020
+                yaw_magnitude = max(0.0, abs(yaw_delta) - dead_zone)
+                # Ease into the turn instead of mapping every tiny change to a
+                # visible deformation. Full response is reached after a clear turn.
+                yaw_response = self.clamp(yaw_magnitude / 0.13, 0.0, 1.0)
+                head_yaw = math.copysign(yaw_response, yaw_delta) if yaw_response > 0.0 else 0.0
 
-                # Detect a small side turn, with hysteresis so the label does
-                # not flicker when the face stays close to the transition.
-                if not self.head_pose_is_side and abs(head_yaw) >= 0.18:
+                # The label requires a deliberate turn and uses hysteresis:
+                # it enters "side" at 0.060 and returns to "front" below 0.038.
+                if not self.head_pose_is_side and abs(yaw_delta) >= 0.060:
                     self.head_pose_is_side = True
-                elif self.head_pose_is_side and abs(head_yaw) <= 0.11:
+                elif self.head_pose_is_side and abs(yaw_delta) <= 0.038:
                     self.head_pose_is_side = False
                 self.head_pose_label.setText(
                     "Cabeça: De lado" if self.head_pose_is_side else "Cabeça: De frente"
@@ -2416,23 +2423,55 @@ class MainWindow(QMainWindow):
                 elif l.track_axis=="Escala":
                     l.target_track_scale = max(.01, 1.0 + output/100.0)
                 elif l.track_axis=="Perspectiva lateral":
-                    # Simulate a head turning sideways without rotating or
-                    # translating the layer: narrow the face horizontally,
-                    # add a little vertical stretch and asymmetric perspective.
+                    # Legacy horizontal perspective mode for older projects.
                     output_center = (l.output_min + l.output_max) * 0.5
                     output_radius = max(1.0, abs(l.output_max-output_center),
                                         abs(output_center-l.output_min))
-                    # Webcam preview is mirrored; reverse the signed yaw so the
-                    # avatar's perspective follows the same left/right direction.
                     turn = -self.clamp((output-output_center) / output_radius, -1.0, 1.0)
                     turn_strength = abs(turn)
-                    # User-adjustable movement amount. Clamp the horizontal
-                    # scale to keep the layer visible even at maximum strength.
                     perspective = self.clamp(l.head_perspective_amount / 100.0, 0.0, 3.0)
                     l.target_track_scale_x = max(0.18, 1.0 - turn_strength * 0.36 * perspective)
                     l.target_track_scale_y = 1.0 + turn_strength * 0.055 * perspective
                     l.target_track_shear_x = turn * 0.055 * perspective
                     l.target_track_shear_y = turn * 0.18 * perspective
+                elif l.track_axis=="Perspectiva pelo osso":
+                    output_center = (l.output_min + l.output_max) * 0.5
+                    output_radius = max(1.0, abs(l.output_max-output_center),
+                                        abs(output_center-l.output_min))
+                    raw_turn = self.clamp((output-output_center) / output_radius, -1.0, 1.0)
+                    bone_dx = l.bone_tip.x() - l.bone_root.x()
+                    bone_dy = l.bone_tip.y() - l.bone_root.y()
+                    bone_length = math.hypot(bone_dx, bone_dy)
+                    if bone_length < 1e-4:
+                        bone_dx, bone_dy, bone_length = 1.0, 0.0, 1.0
+                    ux, uy = bone_dx / bone_length, bone_dy / bone_length
+                    side_sign = 1.0 if bone_dx >= 0.0 else -1.0
+                    turn = -raw_turn * side_sign
+                    turn_strength = abs(turn)
+                    perspective = self.clamp(l.head_perspective_amount / 100.0, 0.0, 3.0)
+                    along = max(0.18, 1.0 - turn_strength * 0.36 * perspective)
+                    across = 1.0 + turn_strength * 0.055 * perspective
+                    cross = (along - across) * ux * uy
+                    # Rotate the squash axis to match the editable bone direction.
+                    l.target_track_scale_x = along * ux * ux + across * uy * uy
+                    l.target_track_scale_y = along * uy * uy + across * ux * ux
+                    l.target_track_shear_x = cross + turn * 0.055 * perspective * uy
+                    l.target_track_shear_y = cross + turn * 0.18 * perspective * ux
+                elif l.track_axis=="Movimento pelo osso" and l.bone_enabled:
+                    bone_dx = l.bone_tip.x() - l.bone_root.x()
+                    bone_dy = l.bone_tip.y() - l.bone_root.y()
+                    bone_length = math.hypot(bone_dx, bone_dy)
+                    if bone_length > 1e-4:
+                        positive_signal = signal in {
+                            "Boca abrir/fechar", "Sobrancelha subir/descer"
+                        }
+                        drive = t if positive_signal else self.clamp(
+                            (output - (l.output_min + l.output_max) * 0.5) /
+                            max(1.0, abs(l.output_max-l.output_min) * 0.5), -1.0, 1.0
+                        )
+                        travel = max(l.move_x, l.move_y)
+                        l.target_track_dx = (bone_dx / bone_length) * drive * travel
+                        l.target_track_dy = (bone_dy / bone_length) * drive * travel
 
             # Stretch/squash is independent from the positional/scale output.
             # Eye signals above are already canonical closure values: 0 = open,
