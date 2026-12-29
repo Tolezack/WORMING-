@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """VTube Layers - 2D avatar editor for Linux."""
-import sys, json, math, time, uuid
+import sys, json, math, time, uuid, unicodedata
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QPointF, QItemSelectionModel
 from PySide6.QtGui import QAction, QPixmap, QPainter, QMovie, QColor, QPen, QBrush, QImage, QTransform
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QGraphicsView, QGraphicsScene,
-    QGraphicsPixmapItem, QGraphicsEllipseItem, QVBoxLayout, QHBoxLayout,
+    QGraphicsItem, QGraphicsPixmapItem, QGraphicsEllipseItem, QGraphicsLineItem, QVBoxLayout, QHBoxLayout,
     QPushButton, QListWidget, QListWidgetItem, QFileDialog, QLabel,
     QDoubleSpinBox, QDockWidget, QFormLayout, QGroupBox, QMessageBox,
     QSplitter, QComboBox, QInputDialog, QAbstractItemView, QCheckBox, QScrollArea,
@@ -63,6 +63,32 @@ class PivotHandle(QGraphicsEllipseItem):
         self.layer.pivot = QPointF(self.pos())
         self.layer.item.setTransformOriginPoint(self.layer.pivot)
         self.layer.main.sync_pivot_controls(self.layer)
+
+
+class BoneHandle(QGraphicsEllipseItem):
+    """Draggable endpoint of a per-layer rig bone."""
+    def __init__(self, layer, endpoint):
+        super().__init__(-7, -7, 14, 14, layer.item)
+        self.layer = layer
+        self.endpoint = endpoint
+        color = "#ffd166" if endpoint == "root" else "#66e3ff"
+        self.setBrush(QBrush(QColor(color)))
+        self.setPen(QPen(QColor("#14212b"), 1.5))
+        self.setZValue(12002 if endpoint == "root" else 12003)
+        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setCursor(Qt.CrossCursor)
+        self.setToolTip("Articulação: arraste para definir onde a parte se prende." if endpoint == "root"
+                        else "Direção: arraste para indicar para que lado esta parte deve se mover.")
+
+    def itemChange(self, change, value):
+        result = super().itemChange(change, value)
+        if change == QGraphicsItem.ItemPositionHasChanged:
+            self.layer.update_bone_line()
+        return result
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.layer.main.on_bone_handle_moved(self.layer, self.endpoint, self.pos())
 
 
 class LayerPixmapItem(QGraphicsPixmapItem):
@@ -193,6 +219,37 @@ class AvatarLayer:
         self.item.setTransformOriginPoint(self.pivot)
         self.pivot_handle = PivotHandle(self)
         self.pivot_handle.setPos(self.pivot)
+
+        self.bone_enabled = bool(data.get("bone_enabled", False))
+        self.bone_root = QPointF(
+            float(data.get("bone_root_x", self.pivot.x())),
+            float(data.get("bone_root_y", self.pivot.y()))
+        )
+        self.bone_tip = QPointF(
+            float(data.get("bone_tip_x", self.pivot.x())),
+            float(data.get("bone_tip_y", self.pivot.y() - 40.0))
+        )
+        self.bone_line = QGraphicsLineItem(0.0, 0.0, 0.0, 0.0, self.item)
+        self.bone_line.setPen(QPen(QColor("#66e3ff"), 3, Qt.SolidLine, Qt.RoundCap))
+        self.bone_line.setZValue(12001)
+        self.bone_line.setAcceptedMouseButtons(Qt.NoButton)
+        self.bone_root_handle = BoneHandle(self, "root")
+        self.bone_tip_handle = BoneHandle(self, "tip")
+        self.update_bone_line()
+        self.set_bone_visible(False)
+
+    def update_bone_line(self):
+        if not hasattr(self, "bone_line"):
+            return
+        root = self.bone_root_handle.pos()
+        tip = self.bone_tip_handle.pos()
+        self.bone_line.setLine(root.x(), root.y(), tip.x(), tip.y())
+
+    def set_bone_visible(self, visible):
+        visible = bool(visible and self.bone_enabled)
+        self.bone_line.setVisible(visible)
+        self.bone_root_handle.setVisible(visible)
+        self.bone_tip_handle.setVisible(visible)
 
 
 class LayerList(QListWidget):
@@ -574,6 +631,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("VTube Layers — Editor 2D")
         self.resize(1450, 900)
         self.layers = []
+        self.bone_edit_mode = False
         self.project_path = None
         self.speech_active = False
         self.animation_clock = 0.0
@@ -673,6 +731,25 @@ class MainWindow(QMainWindow):
         tf.addRow("Escala", self.scale); tf.addRow("Rotação", self.rotation); tf.addRow("Opacidade", self.opacity)
         layout.addWidget(transform)
 
+        bones = QGroupBox("Rig / ossos da camada")
+        bf = QFormLayout(bones)
+        self.bone_info_label = QLabel("Selecione uma camada para criar seu osso.")
+        self.bone_info_label.setWordWrap(True)
+        self.bone_info_label.setStyleSheet("color:#aeb8c7;font-size:11px")
+        self.bone_edit_button = QPushButton("Criar / editar ossos")
+        self.bone_edit_button.clicked.connect(self.toggle_bone_editing)
+        bone_help = QLabel(
+            "O ponto amarelo é a articulação; o azul indica a direção da parte. "
+            "Arraste os dois no canvas. O tipo da camada (cabeça, olho, boca etc.) "
+            "define a configuração inicial e a direção do osso orienta o movimento."
+        )
+        bone_help.setWordWrap(True)
+        bone_help.setStyleSheet("color:#aeb8c7;font-size:11px")
+        bf.addRow(self.bone_info_label)
+        bf.addRow(self.bone_edit_button)
+        bf.addRow(bone_help)
+        layout.addWidget(bones)
+
         motion = QGroupBox("Movimento / limites")
         mf = QFormLayout(motion)
         self.sensitivity = self.spin(0, 5, 1, 2, 0.05)
@@ -687,7 +764,7 @@ class MainWindow(QMainWindow):
             "Cabeça cima/baixo", "Inclinação da cabeça", "Virar cabeça esquerda/direita"])
         self.track_axis = QComboBox(); self.track_axis.addItems([
             "Posição X + Y", "Posição X", "Posição Y", "Rotação", "Escala",
-            "Perspectiva lateral"])
+            "Perspectiva lateral", "Perspectiva pelo osso", "Movimento pelo osso"])
         self.signal_min = self.spin(-2, 2, -1, 2, .05); self.signal_max = self.spin(-2, 2, 1, 2, .05)
         self.output_min = self.spin(-1000, 1000, -25, 1); self.output_max = self.spin(-1000, 1000, 25, 1)
         self.stretch_mode = QComboBox(); self.stretch_mode.addItems([
@@ -1138,6 +1215,7 @@ class MainWindow(QMainWindow):
         if not items:
             for layer in self.layers:
                 layer.pivot_handle.setVisible(False)
+                layer.set_bone_visible(False)
             return
         current = self.layer_list.currentItem()
         if current not in items:
@@ -1205,7 +1283,19 @@ class MainWindow(QMainWindow):
         self._last_transform_control_y = l.base_pos.y()
         l.pivot_handle.setVisible(True)
         for other in self.layers:
-            if other is not l: other.pivot_handle.setVisible(False)
+            if other is not l:
+                other.pivot_handle.setVisible(False)
+            other.set_bone_visible(self.bone_edit_mode and other is l)
+        if hasattr(self, "bone_info_label"):
+            self.bone_info_label.setText(
+                f"Parte selecionada: {l.role} — {l.name}. "
+                + ("Osso criado. Arraste o amarelo (articulação) e o azul (direção)."
+                   if l.bone_enabled else "Ainda sem osso. Clique em Criar / editar ossos.")
+            )
+        if hasattr(self, "bone_edit_button"):
+            self.bone_edit_button.setText(
+                "Finalizar edição dos ossos" if self.bone_edit_mode else "Criar / editar ossos"
+            )
 
     def sync_transform_controls(self, item):
         layer = self.selected()
@@ -1270,6 +1360,144 @@ class MainWindow(QMainWindow):
             for layer in roots:
                 layer.opacity = self.opacity.value()
                 layer.item.setOpacity(layer.opacity * layer.voice_alpha)
+
+    @staticmethod
+    def infer_layer_role(name):
+        """Infer a useful starting role from common Portuguese/English layer names."""
+        normalized = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower()
+        if any(key in normalized for key in ("ambos os olhos", "both eyes", "eyes")):
+            return "Ambos os olhos"
+        if any(key in normalized for key in ("olho esquerdo", "left eye", "eye_left", "eye_l")):
+            return "Olho esquerdo"
+        if any(key in normalized for key in ("olho direito", "right eye", "eye_right", "eye_r")):
+            return "Olho direito"
+        if any(key in normalized for key in ("sobrancelha esquerda", "left brow", "brow_left")):
+            return "Sobrancelha esquerda"
+        if any(key in normalized for key in ("sobrancelha direita", "right brow", "brow_right")):
+            return "Sobrancelha direita"
+        if any(key in normalized for key in ("sobrancelha", "eyebrow", "brow")):
+            return "Ambas as sobrancelhas"
+        if any(key in normalized for key in ("boca", "mouth", "lip")):
+            return "Boca"
+        if any(key in normalized for key in ("cabelo", "hair", "franja")):
+            return "Cabelo"
+        if any(key in normalized for key in ("cabeca", "head", "rosto", "face")):
+            return "Cabeça"
+        if any(key in normalized for key in ("corpo", "body", "torso")):
+            return "Corpo"
+        return "Nenhum"
+
+    def default_bone_points(self, layer):
+        width = max(1.0, float(layer.item.pixmap().width()))
+        height = max(1.0, float(layer.item.pixmap().height()))
+        role = layer.role
+        if role == "Cabeça":
+            return QPointF(0.0, height * 0.22), QPointF(width * 0.34, height * 0.22)
+        if role == "Olho esquerdo":
+            return QPointF(0.0, 0.0), QPointF(-width * 0.34, 0.0)
+        if role == "Olho direito":
+            return QPointF(0.0, 0.0), QPointF(width * 0.34, 0.0)
+        if role == "Ambos os olhos":
+            return QPointF(0.0, 0.0), QPointF(width * 0.30, 0.0)
+        if role in ("Sobrancelha esquerda", "Sobrancelha direita", "Ambas as sobrancelhas"):
+            direction = -1.0 if role == "Sobrancelha esquerda" else 1.0
+            return QPointF(0.0, height * 0.08), QPointF(direction * width * 0.30, -height * 0.08)
+        if role == "Boca":
+            return QPointF(0.0, 0.0), QPointF(0.0, height * 0.32)
+        if role == "Cabelo":
+            return QPointF(0.0, height * 0.22), QPointF(0.0, -height * 0.34)
+        if role == "Corpo":
+            return QPointF(0.0, -height * 0.30), QPointF(0.0, height * 0.30)
+        root = QPointF(layer.pivot)
+        return root, QPointF(root.x() + width * 0.25, root.y())
+
+    def configure_bone_tracking(self, layer):
+        """Choose sensible tracking defaults from the selected layer's purpose."""
+        presets = {
+            "Cabeça": ("Virar cabeça esquerda/direita", "Perspectiva pelo osso", -25.0, 25.0),
+            "Olho esquerdo": ("Olhar esquerdo X", "Movimento pelo osso", -25.0, 25.0),
+            "Olho direito": ("Olhar direito X", "Movimento pelo osso", -25.0, 25.0),
+            "Boca": ("Boca abrir/fechar", "Movimento pelo osso", 0.0, 25.0),
+            "Sobrancelha esquerda": ("Sobrancelha subir/descer", "Movimento pelo osso", 0.0, 25.0),
+            "Sobrancelha direita": ("Sobrancelha subir/descer", "Movimento pelo osso", 0.0, 25.0),
+            "Ambas as sobrancelhas": ("Sobrancelha subir/descer", "Movimento pelo osso", 0.0, 25.0),
+        }
+        preset = presets.get(layer.role)
+        if preset:
+            layer.track_signal, layer.track_axis, layer.output_min, layer.output_max = preset
+            if layer.role in ("Boca", "Sobrancelha esquerda", "Sobrancelha direita", "Ambas as sobrancelhas"):
+                layer.signal_min, layer.signal_max = 0.0, 1.0
+        elif layer.role == "Ambos os olhos":
+            layer.track_signal = "Olhar ambos X + Y"
+            layer.track_axis = "Posição X + Y"
+
+    def toggle_bone_editing(self):
+        layer = self.selected()
+        if layer is None:
+            QMessageBox.information(self, "Rig / ossos", "Selecione uma camada primeiro.")
+            return
+        if self.bone_edit_mode:
+            self.bone_edit_mode = False
+            for current in self.layers:
+                current.set_bone_visible(False)
+            self.bone_edit_button.setText("Criar / editar ossos")
+            self.bone_info_label.setText("Edição dos ossos finalizada. O rig continua salvo no projeto.")
+            self.statusBar().showMessage("Edição dos ossos finalizada.", 2500)
+            return
+
+        if layer.role == "Nenhum":
+            inferred = self.infer_layer_role(layer.name)
+            if inferred != "Nenhum":
+                layer.role = inferred
+            else:
+                role, accepted = QInputDialog.getItem(
+                    self, "Identificar camada", "O que esta camada representa?",
+                    ROLES[1:], 0, False
+                )
+                if not accepted:
+                    return
+                layer.role = role
+            self.role.blockSignals(True)
+            self.role.setCurrentText(layer.role)
+            self.role.blockSignals(False)
+
+        is_new_bone = not layer.bone_enabled
+        if is_new_bone:
+            layer.bone_root, layer.bone_tip = self.default_bone_points(layer)
+            layer.bone_enabled = True
+            self.configure_bone_tracking(layer)
+            layer.bone_root_handle.setPos(layer.bone_root)
+            layer.bone_tip_handle.setPos(layer.bone_tip)
+            layer.pivot = QPointF(layer.bone_root)
+            layer.item.setTransformOriginPoint(layer.pivot)
+            layer.pivot_handle.setPos(layer.pivot)
+        self.bone_edit_mode = True
+        for current in self.layers:
+            current.set_bone_visible(current is layer)
+        self.bone_edit_button.setText("Finalizar edição dos ossos")
+        self.bone_info_label.setText(
+            f"Osso de {layer.role}: amarelo = articulação; azul = direção. "
+            "Arraste os pontos no canvas para ajustar."
+        )
+        self.statusBar().showMessage(
+            f"Osso criado para {layer.role}. Arraste a articulação amarela e a ponta azul.", 5000
+        )
+        self.select_layer(self.layer_list.row(self.layer_list.currentItem()))
+
+    def on_bone_handle_moved(self, layer, endpoint, position):
+        if endpoint == "root":
+            layer.bone_root = QPointF(position)
+            layer.pivot = QPointF(position)
+            layer.item.setTransformOriginPoint(layer.pivot)
+            layer.pivot_handle.setPos(layer.pivot)
+            self.sync_pivot_controls(layer)
+        else:
+            layer.bone_tip = QPointF(position)
+        layer.update_bone_line()
+        self.statusBar().showMessage(
+            f"Osso de {layer.role} ajustado — {'articulação' if endpoint == 'root' else 'direção'}.",
+            1800
+        )
 
     def on_track_signal_changed(self, value):
         """Choose a suitable output axis for combined gaze or automatic head tracking."""
@@ -2289,8 +2517,11 @@ class MainWindow(QMainWindow):
                 "physics_damping":l.physics_damping,"physics_max_angle":l.physics_max_angle,
                 "physics_max_offset":l.physics_max_offset,
                 "head_perspective_migrated":l.head_perspective_migrated,
-                "head_perspective_amount":l.head_perspective_amount})
-        return {"format":11,"background":self.background_mode.currentText(),"layers":data}
+                "head_perspective_amount":l.head_perspective_amount,
+                "bone_enabled":l.bone_enabled,
+                "bone_root_x":l.bone_root.x(),"bone_root_y":l.bone_root.y(),
+                "bone_tip_x":l.bone_tip.x(),"bone_tip_y":l.bone_tip.y()})
+        return {"format":12,"background":self.background_mode.currentText(),"layers":data}
 
     def save_project(self):
         if not self.project_path: return self.save_project_as()
