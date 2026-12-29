@@ -572,6 +572,8 @@ class CameraPanel(QWidget):
         worker = self.sender()
         if self.worker is worker:
             self.worker = None
+        if worker is not None:
+            worker.deleteLater()
         self.start.setText("Iniciar rastreamento")
         if not self.worker_failed:
             self.status.setText("Rastreamento desligado")
