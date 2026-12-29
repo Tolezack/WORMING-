@@ -144,3 +144,8 @@ Ao iniciar a webcam, mantenha o rosto olhando diretamente para a câmera durante
 Selecione uma camada e use **Rig / ossos da camada → Criar / editar ossos**. Se o tipo da parte ainda for **Nenhum**, o programa tenta identificá-lo pelo nome do arquivo (cabeça, olho esquerdo/direito, boca, sobrancelha, cabelo ou corpo); se não reconhecer, pergunta qual é a função da camada.
 
 O osso aparece sobre a imagem da camada: o ponto **amarelo** é a articulação e o ponto **azul** indica a direção. Arraste os dois no canvas. A articulação amarela também define o pivô da camada. Para cabeça, a ponta azul orienta o eixo da perspectiva; para olhos, boca e sobrancelhas, ela define a direção em que a camada pode se mover. Os controles ficam no painel **Movimento / limites**, nos eixos **Perspectiva pelo osso** e **Movimento pelo osso**. Os pontos, o tipo da parte e a configuração são salvos no projeto `.vtl`. Clique em **Finalizar edição dos ossos** para ocultar os controles sem apagar o rig.
+
+
+## Selecionar partes clicando no avatar
+
+No canvas, clique diretamente na parte visível do personagem para selecionar a camada correspondente na lista e carregar suas configurações. Isso ajuda a encontrar camadas com nomes genéricos, como meshes de cabelo, olhos e acessórios. Quando várias camadas ocuparem o mesmo ponto, use **Alt + clique** repetidamente para alternar entre as camadas sobrepostas, da que está mais à frente para as que estão atrás. Áreas transparentes não bloqueiam o clique; clique em um pixel visível da parte que deseja selecionar.
